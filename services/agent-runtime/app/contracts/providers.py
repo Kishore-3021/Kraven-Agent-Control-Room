@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ProviderError(Exception):
@@ -45,14 +45,30 @@ class AgentStepDecision(BaseModel):
     """Structured single-turn agent decision produced by any provider."""
 
     decision_summary: str = Field(
-        min_length=3,
-        max_length=360,
+        default="Executing next workflow action",
+        min_length=1,
+        max_length=400,
         description="Concise operator-facing summary of why this step was chosen (no hidden CoT).",
     )
     action: Literal["call_tool", "finalize"]
     tool_name: str | None = None
     tool_arguments: dict[str, Any] = Field(default_factory=dict)
     final_report: dict[str, Any] | None = None
+
+    @field_validator("tool_arguments", mode="before")
+    @classmethod
+    def _coerce_null_tool_arguments(cls, v: Any) -> dict[str, Any]:
+        if v is None:
+            return {}
+        if isinstance(v, dict):
+            return v
+        return {}
+
+    @field_validator("decision_summary", mode="before")
+    @classmethod
+    def _coerce_summary(cls, v: Any) -> str:
+        text = str(v or "").strip()
+        return text[:400] if text else "Executing next workflow action"
 
 
 class ChatTurn(BaseModel):

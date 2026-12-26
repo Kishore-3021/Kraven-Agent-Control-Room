@@ -9,6 +9,7 @@ import pytest
 
 from app.config.settings import RuntimeSettings
 from app.contracts.providers import (
+    AgentStepDecision,
     ChatTurn,
     PrivacyPolicyBlockedError,
     ProviderUnavailableError,
@@ -30,6 +31,18 @@ def test_extract_json_strips_think_tags_and_markdown_fences() -> None:
     parsed = extract_json_object(raw)
     assert parsed["decision_summary"] == "Inspecting workspace files"
     assert parsed["tool_name"] == "list_directory"
+
+    # Regression test: local models (e.g., qwen3.5:4b) emit tool_arguments=null on finalize
+    step = AgentStepDecision.model_validate(
+        {
+            "decision_summary": "Finalizing review report",
+            "action": "finalize",
+            "tool_name": None,
+            "tool_arguments": None,
+            "final_report": {"verdict": "pass"},
+        }
+    )
+    assert step.tool_arguments == {}
 
 
 class _FakeGeminiModels:

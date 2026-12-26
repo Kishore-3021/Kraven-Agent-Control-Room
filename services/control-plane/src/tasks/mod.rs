@@ -783,13 +783,35 @@ impl TaskService {
         }
 
         let target_path = PathBuf::from(&task.target_workspace_path);
-        let head_check = Command::new("git")
-            .args(["rev-parse", "--verify", "HEAD"])
+        let canonical_target = target_path
+            .canonicalize()
+            .unwrap_or_else(|_| target_path.clone());
+        let toplevel_check = Command::new("git")
+            .args(["rev-parse", "--show-toplevel"])
             .current_dir(&target_path)
             .output();
+        let is_exact_git_root = toplevel_check
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| {
+                let raw = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                PathBuf::from(raw).canonicalize().ok()
+            })
+            .map(|git_root| git_root == canonical_target)
+            .unwrap_or(false);
+
+        let head_check = if is_exact_git_root {
+            Command::new("git")
+                .args(["rev-parse", "--verify", "HEAD"])
+                .current_dir(&target_path)
+                .output()
+                .ok()
+        } else {
+            None
+        };
 
         let (base_sha, is_git_worktree) = match head_check {
-            Ok(out) if out.status.success() => {
+            Some(out) if out.status.success() => {
                 let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 let wt_str = strip_verbatim_prefix(&worktree_dir);
                 let _ = Command::new("git")

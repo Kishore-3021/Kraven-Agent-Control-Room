@@ -160,6 +160,7 @@ def build_sanitized_env(workspace_root: Path) -> dict[str, str]:
     tmp_dir.mkdir(parents=True, exist_ok=True)
     clean["TEMP"] = str(tmp_dir)
     clean["TMP"] = str(tmp_dir)
+    clean["PYTHONPATH"] = str(workspace_root)
     clean["PYTHONDONTWRITEBYTECODE"] = "1"
     clean["CI"] = "true"
     return clean
