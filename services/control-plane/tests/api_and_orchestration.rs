@@ -356,6 +356,24 @@ async fn api_idempotency_privacy_auth_and_websocket_replay_work() {
     assert_eq!(ok_assign.status(), StatusCode::CREATED);
     let assigned_task: Value = ok_assign.json().await.unwrap();
     assert_eq!(assigned_task["reviewer_agent_id"], "security-auditor");
+    let assigned_id = assigned_task["id"].as_str().unwrap();
+
+    // 7. Cancelled/failed tasks can be cleanly retried back to queued state
+    let cancel_res = client
+        .post(format!("{base_url}/api/v1/tasks/{assigned_id}/cancel"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cancel_res.status(), StatusCode::OK);
+    let retry_res = client
+        .post(format!("{base_url}/api/v1/tasks/{assigned_id}/retry"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(retry_res.status(), StatusCode::OK);
+    let retried_json: Value = retry_res.json().await.unwrap();
+    assert_eq!(retried_json["status"], "queued");
+    assert!(retried_json["failure_code"].is_null());
 }
 
 #[tokio::test]

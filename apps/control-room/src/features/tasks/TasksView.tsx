@@ -4,14 +4,19 @@ import {
   StatusBadge,
   formatBytes,
   formatRelativeTime,
+  formatTimestamp,
 } from "../../components/StatusBadge";
 import { apiClient } from "../../services/apiClient";
 import { useControlRoom } from "../../stores/controlRoomStore";
 import type { ReviewerFinding, TaskDetail } from "../../types/api";
 
+type InspectorTab = "artifacts" | "dialogue" | "telemetry";
+
 export function TasksView() {
   const { state, dispatch, refreshAll } = useControlRoom();
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("artifacts");
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(
     null
@@ -24,9 +29,18 @@ export function TasksView() {
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const filteredTasks = state.tasks.filter((t) =>
-    statusFilter === "all" ? true : t.status === statusFilter
-  );
+  const filteredTasks = state.tasks
+    .filter((t) => (statusFilter === "all" ? true : t.status === statusFilter))
+    .filter((t) => {
+      const q = searchQuery.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        t.title.toLowerCase().includes(q) ||
+        t.id.toLowerCase().includes(q) ||
+        (t.git_branch_name || "").toLowerCase().includes(q) ||
+        (t.reviewer_agent_id || "").toLowerCase().includes(q)
+      );
+    });
 
   useEffect(() => {
     if (!state.selectedTaskId) {
@@ -84,9 +98,7 @@ export function TasksView() {
     };
   }, [selectedArtifactId]);
 
-  const runTaskAction = async (
-    fn: (taskId: string) => Promise<unknown>
-  ) => {
+  const runTaskAction = async (fn: (taskId: string) => Promise<unknown>) => {
     if (!detail) return;
     setActionBusy(true);
     setActionError(null);
@@ -122,10 +134,17 @@ export function TasksView() {
             Task Orchestration &amp; Artifacts
           </h1>
           <p className="text-xs text-[#9BA4B4]">
-            Manage development tasks, inspect isolated worktree diffs, verify acceptance criteria, and control execution
+            Manage development tasks, inspect isolated worktree diffs, trace inter-agent dialogue, and control execution
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search title, ID, branch, agent..."
+            className="rounded border border-[#232933] bg-[#111419] px-2.5 py-1.5 text-xs text-[#E6EAF0] w-56"
+          />
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
@@ -189,7 +208,8 @@ export function TasksView() {
                     </div>
                     <div className="mt-2 flex items-center justify-between text-[11px] font-mono text-[#667085]">
                       <span>
-                        rev {t.current_revision}/{t.max_revisions} ·{" "}
+                        @{t.reviewer_agent_id || "reviewer"} · rev{" "}
+                        {t.current_revision}/{t.max_revisions} ·{" "}
                         {t.privacy_level}
                       </span>
                       <span>{formatRelativeTime(t.created_at)}</span>
@@ -236,7 +256,17 @@ export function TasksView() {
                   </div>
 
                   {/* Lifecycle Controls */}
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {["failed", "cancelled"].includes(detail.task.status) && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => runTaskAction(apiClient.retryTask)}
+                        className="px-2.5 py-1 rounded border border-[#38BDF8]/50 bg-[#38BDF8]/12 text-[#38BDF8] hover:bg-[#38BDF8]/20 text-xs font-medium cursor-pointer"
+                      >
+                        Retry Task
+                      </button>
+                    )}
                     {!["completed", "failed", "cancelled", "paused"].includes(
                       detail.task.status
                     ) && (
@@ -272,7 +302,9 @@ export function TasksView() {
                       </button>
                     )}
                     {detail.task.isolated_worktree_path &&
-                      !["building", "reviewing"].includes(detail.task.status) && (
+                      !["building", "reviewing"].includes(
+                        detail.task.status
+                      ) && (
                         <button
                           type="button"
                           disabled={actionBusy}
@@ -389,89 +421,310 @@ export function TasksView() {
                 </div>
               </div>
 
-              {/* Independent Reviewer Findings */}
-              {latestFindings.length > 0 && (
-                <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-2.5">
-                  <div className="text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
-                    Independent Reviewer Findings ({latestFindings.length})
-                  </div>
-                  {latestFindings.map((f) => (
-                    <div
-                      key={f.id}
-                      className="rounded border border-[#232933] bg-[#171B22] p-3 text-xs space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[#E6EAF0]">
-                          <span className="font-mono text-[#9BA4B4] mr-2">
-                            {f.id}
-                          </span>
-                          {f.title}
-                        </span>
-                        <StatusBadge status={f.severity} />
+              {/* Deep Inspection Tab Bar */}
+              <div className="flex flex-wrap gap-2 border-b border-[#232933] pb-2">
+                <button
+                  type="button"
+                  onClick={() => setInspectorTab("artifacts")}
+                  className={`px-3 py-1.5 rounded text-xs font-mono cursor-pointer border ${
+                    inspectorTab === "artifacts"
+                      ? "bg-[#1F242D] border-[#38BDF8] text-[#E6EAF0]"
+                      : "bg-[#111419] border-[#232933] text-[#9BA4B4]"
+                  }`}
+                >
+                  Artifacts &amp; Diffs ({detail.artifacts.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectorTab("dialogue")}
+                  className={`px-3 py-1.5 rounded text-xs font-mono cursor-pointer border ${
+                    inspectorTab === "dialogue"
+                      ? "bg-[#1F242D] border-[#38BDF8] text-[#E6EAF0]"
+                      : "bg-[#111419] border-[#232933] text-[#9BA4B4]"
+                  }`}
+                >
+                  Agent Dialogue &amp; Attempts ({detail.messages.length} msgs ·{" "}
+                  {detail.attempts.length} runs)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectorTab("telemetry")}
+                  className={`px-3 py-1.5 rounded text-xs font-mono cursor-pointer border ${
+                    inspectorTab === "telemetry"
+                      ? "bg-[#1F242D] border-[#38BDF8] text-[#E6EAF0]"
+                      : "bg-[#111419] border-[#232933] text-[#9BA4B4]"
+                  }`}
+                >
+                  Tool &amp; Model Trace ({detail.tool_executions.length} tools ·{" "}
+                  {detail.model_requests.length} LLM)
+                </button>
+              </div>
+
+              {/* TAB 1: Artifacts, Diffs & Reviewer Findings */}
+              {inspectorTab === "artifacts" && (
+                <>
+                  {latestFindings.length > 0 && (
+                    <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-2.5">
+                      <div className="text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
+                        Independent Reviewer Findings ({latestFindings.length})
                       </div>
-                      <p className="text-[#CBD5E1]">{f.description}</p>
-                      <div className="rounded bg-[#0B0D10] border border-[#232933] p-2 font-mono text-[11px] text-[#9BA4B4]">
-                        <div>
-                          Evidence: {f.evidence.file_path}
-                          {f.evidence.line_start
-                            ? `:${f.evidence.line_start}`
-                            : ""}
+                      {latestFindings.map((f) => (
+                        <div
+                          key={f.id}
+                          className="rounded border border-[#232933] bg-[#171B22] p-3 text-xs space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[#E6EAF0]">
+                              <span className="font-mono text-[#9BA4B4] mr-2">
+                                {f.id}
+                              </span>
+                              {f.title}
+                            </span>
+                            <StatusBadge status={f.severity} />
+                          </div>
+                          <p className="text-[#CBD5E1]">{f.description}</p>
+                          <div className="rounded bg-[#0B0D10] border border-[#232933] p-2 font-mono text-[11px] text-[#9BA4B4]">
+                            <div>
+                              Evidence: {f.evidence.file_path}
+                              {f.evidence.line_start
+                                ? `:${f.evidence.line_start}`
+                                : ""}
+                            </div>
+                            <div className="text-[#CBD5E1] mt-0.5">
+                              {f.evidence.snippet_or_output}
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] text-[#9BA4B4]">
+                            <div>
+                              <strong className="text-[#E6EAF0]">Fix:</strong>{" "}
+                              {f.recommended_correction}
+                            </div>
+                            <div>
+                              <strong className="text-[#E6EAF0]">
+                                Verify:
+                              </strong>{" "}
+                              {f.verification_method}
+                            </div>
+                          </div>
                         </div>
-                        <div className="text-[#CBD5E1] mt-0.5">
-                          {f.evidence.snippet_or_output}
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] text-[#9BA4B4]">
-                        <div>
-                          <strong className="text-[#E6EAF0]">Fix:</strong>{" "}
-                          {f.recommended_correction}
-                        </div>
-                        <div>
-                          <strong className="text-[#E6EAF0]">Verify:</strong>{" "}
-                          {f.verification_method}
-                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
+                        Generated Artifacts &amp; Diffs ({detail.artifacts.length})
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {detail.artifacts.map((art) => (
+                          <button
+                            key={art.id}
+                            type="button"
+                            onClick={() => setSelectedArtifactId(art.id)}
+                            className={`px-2.5 py-1 rounded border text-[11px] font-mono cursor-pointer ${
+                              selectedArtifactId === art.id
+                                ? "border-[#38BDF8] bg-[#1F242D] text-[#E6EAF0]"
+                                : "border-[#232933] bg-[#171B22] text-[#9BA4B4]"
+                            }`}
+                          >
+                            {art.name} ({formatBytes(art.size_bytes)})
+                          </button>
+                        ))}
                       </div>
                     </div>
-                  ))}
+
+                    {artifactContent ? (
+                      <DiffViewer
+                        title={artifactContent.name}
+                        content={artifactContent.content}
+                        mimeType={artifactContent.mimeType}
+                      />
+                    ) : (
+                      <div className="text-xs text-[#667085] py-4">
+                        No artifacts recorded for this task yet.
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* TAB 2: Inter-Agent Dialogue & Attempt Runs */}
+              {inspectorTab === "dialogue" && (
+                <div className="space-y-4">
+                  <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-2.5">
+                    <div className="text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
+                      Structured Inter-Agent Handoffs ({detail.messages.length})
+                    </div>
+                    {detail.messages.length === 0 ? (
+                      <div className="text-xs text-[#667085]">
+                        No inter-agent handoffs recorded yet.
+                      </div>
+                    ) : (
+                      detail.messages.map((m) => (
+                        <div
+                          key={m.id}
+                          className="rounded border border-[#232933] bg-[#171B22] p-3 text-xs space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between font-mono text-[11px]">
+                            <span className="text-[#C4B5FD]">
+                              @{m.from_agent_id} &rarr; @{m.to_agent_id} ·{" "}
+                              {m.message_type} · rev {m.revision_number}
+                            </span>
+                            <span className="text-[#667085]">
+                              {formatTimestamp(m.created_at)}
+                            </span>
+                          </div>
+                          <div className="text-[#E6EAF0]">{m.summary}</div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-2.5">
+                    <div className="text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
+                      Bounded Execution Attempts ({detail.attempts.length})
+                    </div>
+                    {detail.attempts.length === 0 ? (
+                      <div className="text-xs text-[#667085]">
+                        No attempts dispatched yet.
+                      </div>
+                    ) : (
+                      detail.attempts.map((att) => (
+                        <div
+                          key={att.id}
+                          className="rounded border border-[#232933] bg-[#171B22] p-3 text-xs space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono font-semibold text-[#38BDF8]">
+                              #{att.attempt_number} · {att.phase.toUpperCase()}{" "}
+                              (rev {att.revision_number}) · @{att.id.slice(0, 12)}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[11px] text-[#9BA4B4]">
+                                {att.provider}:{att.model_name} ·{" "}
+                                {att.turn_count} turn(s)
+                              </span>
+                              <StatusBadge status={att.status} />
+                            </div>
+                          </div>
+                          {att.routing_reason && (
+                            <div className="text-[11px] font-mono text-[#667085]">
+                              Route rationale: {att.routing_reason}
+                            </div>
+                          )}
+                          <div className="text-[#CBD5E1]">
+                            {att.error_message || att.decision_summary || "—"}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               )}
 
-              {/* Generated Artifacts & Diff Inspector */}
-              <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
-                    Generated Artifacts &amp; Diffs ({detail.artifacts.length})
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {detail.artifacts.map((art) => (
-                      <button
-                        key={art.id}
-                        type="button"
-                        onClick={() => setSelectedArtifactId(art.id)}
-                        className={`px-2.5 py-1 rounded border text-[11px] font-mono cursor-pointer ${
-                          selectedArtifactId === art.id
-                            ? "border-[#38BDF8] bg-[#1F242D] text-[#E6EAF0]"
-                            : "border-[#232933] bg-[#171B22] text-[#9BA4B4]"
-                        }`}
-                      >
-                        {art.name} ({formatBytes(art.size_bytes)})
-                      </button>
-                    ))}
+              {/* TAB 3: Granular Tool & Model Invocation Trace */}
+              {inspectorTab === "telemetry" && (
+                <div className="space-y-4">
+                  <div className="rounded-md border border-[#232933] bg-[#111419] overflow-hidden">
+                    <div className="px-4 py-2.5 border-b border-[#232933] text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
+                      Task Model Invocations ({detail.model_requests.length})
+                    </div>
+                    {detail.model_requests.length === 0 ? (
+                      <div className="p-4 text-xs text-[#667085]">
+                        No LLM calls recorded for this task yet.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs font-mono">
+                          <thead className="bg-[#141820] text-[#667085] text-[11px]">
+                            <tr>
+                              <th className="px-3 py-2">Turn</th>
+                              <th className="px-3 py-2">Agent</th>
+                              <th className="px-3 py-2">Provider:Model</th>
+                              <th className="px-3 py-2">Latency</th>
+                              <th className="px-3 py-2">Tokens (In/Out/Tot)</th>
+                              <th className="px-3 py-2">Cost</th>
+                              <th className="px-3 py-2">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#232933]/70 tabular-nums">
+                            {detail.model_requests.map((mr) => (
+                              <tr key={mr.id}>
+                                <td className="px-3 py-2">#{mr.turn_number}</td>
+                                <td className="px-3 py-2 text-[#C4B5FD]">
+                                  @{mr.agent_id || "agent"}
+                                </td>
+                                <td className="px-3 py-2 text-[#E6EAF0]">
+                                  {mr.provider}:{mr.model_name}
+                                </td>
+                                <td className="px-3 py-2">{mr.latency_ms}ms</td>
+                                <td className="px-3 py-2">
+                                  {mr.prompt_tokens ?? 0}/
+                                  {mr.completion_tokens ?? 0}/
+                                  {mr.total_tokens ?? 0}
+                                </td>
+                                <td className="px-3 py-2">
+                                  {mr.estimated_cost_usd === null
+                                    ? "N/A"
+                                    : mr.is_cost_estimate
+                                      ? `$${mr.estimated_cost_usd.toFixed(5)} Est.`
+                                      : "$0.00 (Local)"}
+                                </td>
+                                <td className="px-3 py-2">
+                                  <StatusBadge status={mr.status} />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-2.5">
+                    <div className="text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
+                      Contained Tool Executions ({detail.tool_executions.length})
+                    </div>
+                    {detail.tool_executions.length === 0 ? (
+                      <div className="text-xs text-[#667085]">
+                        No workspace tools executed yet.
+                      </div>
+                    ) : (
+                      detail.tool_executions.map((te) => (
+                        <div
+                          key={te.id}
+                          className="rounded border border-[#232933] bg-[#171B22] p-3 text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-semibold text-[#38BDF8]">
+                              @{te.agent_id} · turn #{te.turn_number} ·{" "}
+                              {te.tool_name}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[11px] text-[#667085] tabular-nums">
+                                {te.duration_ms}ms
+                                {te.exit_code !== null
+                                  ? ` · exit ${te.exit_code}`
+                                  : ""}
+                              </span>
+                              <StatusBadge status={te.status} />
+                            </div>
+                          </div>
+                          <div className="font-mono text-[11px] text-[#9BA4B4] truncate">
+                            args: {JSON.stringify(te.arguments_redacted)}
+                          </div>
+                          {te.output_preview && (
+                            <pre className="p-2 rounded bg-[#0B0D10] border border-[#232933] font-mono text-[11px] text-[#CBD5E1] overflow-x-auto max-h-28">
+                              {te.output_preview}
+                            </pre>
+                          )}
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
-
-                {artifactContent ? (
-                  <DiffViewer
-                    title={artifactContent.name}
-                    content={artifactContent.content}
-                    mimeType={artifactContent.mimeType}
-                  />
-                ) : (
-                  <div className="text-xs text-[#667085] py-4">
-                    No artifacts recorded for this task yet.
-                  </div>
-                )}
-              </div>
+              )}
             </>
           )}
         </div>

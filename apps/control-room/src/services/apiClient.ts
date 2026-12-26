@@ -102,6 +102,10 @@ export const apiClient = {
     request<TaskSummary>(`/api/v1/tasks/${encodeURIComponent(taskId)}/cancel`, {
       method: "POST",
     }),
+  retryTask: (taskId: string) =>
+    request<TaskSummary>(`/api/v1/tasks/${encodeURIComponent(taskId)}/retry`, {
+      method: "POST",
+    }),
   rollbackTask: (taskId: string) =>
     request<TaskSummary>(`/api/v1/tasks/${encodeURIComponent(taskId)}/rollback`, {
       method: "POST",

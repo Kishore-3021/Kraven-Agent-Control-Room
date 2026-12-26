@@ -279,6 +279,19 @@ pub async fn rollback_task(
     Ok(Json(serde_json::to_value(updated).unwrap()))
 }
 
+pub async fn retry_task(
+    Path(task_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    let updated = state
+        .tasks
+        .retry_task(&task_id)
+        .await
+        .map_err(|m| ApiError::bad_request("RETRY_FAILED", m))?;
+    state.orchestrator.notify_work();
+    Ok(Json(serde_json::to_value(updated).unwrap()))
+}
+
 pub async fn list_task_artifacts(
     Path(task_id): Path<String>,
     State(state): State<AppState>,

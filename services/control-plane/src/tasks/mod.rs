@@ -657,6 +657,78 @@ impl TaskService {
             .ok_or_else(|| "Task not found".to_string())
     }
 
+    pub async fn retry_task(&self, task_id: &str) -> Result<TaskSummary, String> {
+        let Some(task) = self.get_task(task_id).await.map_err(|e| e.to_string())? else {
+            return Err("Task not found".to_string());
+        };
+        if !matches!(task.status.as_str(), "failed" | "cancelled") {
+            return Err(format!(
+                "Only failed or cancelled tasks can be retried (current status='{}')",
+                task.status
+            ));
+        }
+
+        if task.isolated_worktree_path.is_some() {
+            let _ = self.rollback_task_workspace(task_id).await;
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
+        sqlx::query(
+            "UPDATE tasks
+             SET status = 'queued',
+                 paused_previous_status = NULL,
+                 assigned_agent_id = NULL,
+                 isolated_worktree_path = NULL,
+                 current_revision = 0,
+                 failure_code = NULL,
+                 failure_message = NULL,
+                 final_summary = NULL,
+                 completed_at = NULL,
+                 updated_at = ?2
+             WHERE id = ?1",
+        )
+        .bind(task_id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let evt = EventHub::record_in_tx(
+            &mut tx,
+            NewEvent {
+                event_id: None,
+                timestamp: Some(now),
+                event_type: "task.state_changed".to_string(),
+                category: "task".to_string(),
+                source: "control_plane.operator".to_string(),
+                correlation_id: task.correlation_id,
+                task_id: Some(task_id.to_string()),
+                attempt_id: None,
+                agent_id: None,
+                severity: "info".to_string(),
+                summary: format!(
+                    "Operator re-queued task '{}' for a fresh execution run",
+                    task.title
+                ),
+                payload: serde_json::json!({
+                    "previous_status": task.status,
+                    "status": "queued",
+                    "current_revision": 0,
+                }),
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        tx.commit().await.map_err(|e| e.to_string())?;
+        self.events.broadcast_committed(evt);
+
+        self.get_task(task_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Task not found".to_string())
+    }
+
     pub async fn cancel_task(
         &self,
         task_id: &str,

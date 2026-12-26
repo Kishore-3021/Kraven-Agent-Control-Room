@@ -104,6 +104,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/tasks/{task_id}/pause", post(public::pause_task))
         .route("/tasks/{task_id}/resume", post(public::resume_task))
         .route("/tasks/{task_id}/cancel", post(public::cancel_task))
+        .route("/tasks/{task_id}/retry", post(public::retry_task))
         .route("/tasks/{task_id}/rollback", post(public::rollback_task))
         .route(
             "/tasks/{task_id}/artifacts",

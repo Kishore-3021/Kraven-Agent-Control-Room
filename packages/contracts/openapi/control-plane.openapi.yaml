@@ -362,6 +362,19 @@ paths:
         "200":
           description: Task cancelled
 
+  /api/v1/tasks/{task_id}/retry:
+    post:
+      summary: Reset a failed or cancelled task cleanly back to queued state
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Task re-queued
+
   /api/v1/tasks/{task_id}/rollback:
     post:
       summary: Discard isolated Git worktree changes and remove task branch

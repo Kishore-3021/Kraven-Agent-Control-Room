@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { apiClient } from "../services/apiClient";
 import { useControlRoom } from "../stores/controlRoomStore";
 import type { ComplexityHint, PrivacyLevel } from "../types/api";
@@ -23,6 +23,17 @@ export function CreateTaskModal() {
   const [budgetUsd, setBudgetUsd] = useState("1.00");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!state.isCreateTaskOpen) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        dispatch({ type: "SET_CREATE_TASK_OPEN", open: false });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [state.isCreateTaskOpen, dispatch]);
 
   if (!state.isCreateTaskOpen) return null;
 
