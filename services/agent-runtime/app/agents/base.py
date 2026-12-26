@@ -137,10 +137,35 @@ class BaseBoundedAgent:
 
         try:
             decision = AgentStepDecision.model_validate(res.parsed_payload)
-        except ValidationError as exc:
-            raise InvalidAgentResponseError(
-                f"Agent step JSON failed schema validation: {exc}"
-            ) from exc
+        except ValidationError as first_exc:
+            repair_messages = [
+                *messages,
+                ChatTurn(role="assistant", content=res.raw_text[:2000]),
+                ChatTurn(
+                    role="user",
+                    content=(
+                        f"Schema error: {first_exc}. Return ONLY valid JSON with "
+                        '`"decision_summary"`, `"action"` ("call_tool" or "finalize"), '
+                        '`"tool_name"`, `"tool_arguments"`, and `"final_report"`.'
+                    ),
+                ),
+            ]
+            repaired = await self._providers.invoke_with_policy_fallback(
+                primary_provider=req.provider,
+                primary_model=req.model_name,
+                fallback_provider=req.fallback_provider,
+                fallback_model=req.fallback_model_name,
+                privacy_level=req.privacy_level,
+                messages=repair_messages,
+                json_schema=STEP_DECISION_SCHEMA,
+                on_fallback=_on_fallback,
+            )
+            try:
+                decision = AgentStepDecision.model_validate(repaired.parsed_payload)
+            except ValidationError as exc:
+                raise InvalidAgentResponseError(
+                    f"Agent step JSON failed schema validation: {exc}"
+                ) from exc
 
         await self._emitter.emit_event(
             event_type="agent.operation_updated",

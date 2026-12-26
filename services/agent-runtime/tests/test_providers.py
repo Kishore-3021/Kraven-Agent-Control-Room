@@ -43,6 +43,16 @@ def test_extract_json_strips_think_tags_and_markdown_fences() -> None:
         }
     )
     assert step.tool_arguments == {}
+    # Regression test: 4B local models sometimes emit tool name directly in `action`
+    shorthand = AgentStepDecision.model_validate(
+        {
+            "decision_summary": "Running pytest independently",
+            "action": "run_tests",
+            "tool_arguments": {"runner": "pytest", "args": []},
+        }
+    )
+    assert shorthand.action == "call_tool"
+    assert shorthand.tool_name == "run_tests"
 
 
 class _FakeGeminiModels:

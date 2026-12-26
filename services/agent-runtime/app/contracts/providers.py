@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class ProviderError(Exception):
@@ -54,6 +54,82 @@ class AgentStepDecision(BaseModel):
     tool_name: str | None = None
     tool_arguments: dict[str, Any] = Field(default_factory=dict)
     final_report: dict[str, Any] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_small_model_action_shorthand(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        normalized = dict(data)
+        raw_action = str(normalized.get("action") or "").strip()
+
+        # Small quantized models (e.g., 4B) sometimes emit `"action": "run_tests"` directly
+        known_tools = {
+            "list_directory",
+            "read_file",
+            "search_workspace",
+            "write_file",
+            "apply_patch",
+            "delete_file",
+            "git_status",
+            "git_diff",
+            "run_tests",
+            "run_restricted_cmd",
+        }
+        if raw_action in known_tools:
+            normalized.setdefault("tool_name", raw_action)
+            if not normalized.get("tool_name"):
+                normalized["tool_name"] = raw_action
+            if "tool_arguments" not in normalized and "args" in normalized:
+                normalized["tool_arguments"] = normalized.get("args")
+            normalized["action"] = "call_tool"
+        elif raw_action.lower() in {
+            "finalize",
+            "final",
+            "complete",
+            "completed",
+            "done",
+            "finish",
+            "submit",
+            "pass",
+            "changes_requested",
+        }:
+            if raw_action.lower() in {"pass", "changes_requested"} and not isinstance(
+                normalized.get("final_report"), dict
+            ):
+                normalized["final_report"] = {
+                    "verdict": raw_action.lower(),
+                    "summary": str(normalized.get("decision_summary") or "Review finalized."),
+                    "findings": normalized.get("findings") or [],
+                    "criteria_verification": normalized.get("criteria_verification") or [],
+                }
+            normalized["action"] = "finalize"
+        elif not raw_action:
+            if isinstance(normalized.get("final_report"), dict) or "verdict" in normalized:
+                if "verdict" in normalized and not isinstance(normalized.get("final_report"), dict):
+                    normalized["final_report"] = {
+                        "verdict": normalized.get("verdict"),
+                        "summary": normalized.get("summary")
+                        or normalized.get("decision_summary")
+                        or "Review completed.",
+                        "findings": normalized.get("findings") or [],
+                        "criteria_verification": normalized.get("criteria_verification") or [],
+                    }
+                normalized["action"] = "finalize"
+            elif normalized.get("tool_name"):
+                normalized["action"] = "call_tool"
+
+        # Handle top-level report fields returned directly on finalize
+        if normalized.get("action") == "finalize" and not isinstance(
+            normalized.get("final_report"), dict
+        ):
+            if any(
+                k in normalized
+                for k in ("verdict", "findings", "criteria_verification", "self_assessment")
+            ):
+                normalized["final_report"] = dict(normalized)
+
+        return normalized
 
     @field_validator("tool_arguments", mode="before")
     @classmethod
