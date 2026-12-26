@@ -94,7 +94,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(public::get_health))
         .route("/overview", get(public::get_overview))
         .route("/system/emergency-stop", post(public::emergency_stop))
-        .route("/agents", get(public::list_agents))
+        .route(
+            "/agents",
+            get(public::list_agents).post(public::register_agent),
+        )
         .route("/agents/{agent_id}", get(public::get_agent))
         .route("/tasks", get(public::list_tasks).post(public::create_task))
         .route("/tasks/{task_id}", get(public::get_task))
@@ -140,6 +143,10 @@ pub fn build_router(state: AppState) -> Router {
             patch(public::update_memory).delete(public::delete_memory),
         )
         .route("/analytics/usage", get(public::get_analytics_usage))
+        .route(
+            "/analytics/evaluations",
+            get(public::list_evaluations).post(public::run_evaluations),
+        )
         .route(
             "/settings",
             get(public::get_settings).patch(public::patch_settings),

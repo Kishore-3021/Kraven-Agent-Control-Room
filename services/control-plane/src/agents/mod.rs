@@ -70,6 +70,15 @@ pub struct AgentAttemptHistoryItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterAgentInput {
+    pub id: String,
+    pub role: String,
+    pub display_name: String,
+    pub description: String,
+    pub allowed_tools: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentDetail {
     pub agent: AgentSummary,
     pub recent_messages: Vec<AgentMessageRecord>,
@@ -100,6 +109,119 @@ impl AgentService {
         .await?;
 
         Ok(rows.iter().map(Self::map_agent_row).collect())
+    }
+
+    pub async fn register_agent(&self, input: RegisterAgentInput) -> Result<AgentSummary, String> {
+        let id = input.id.trim().to_lowercase();
+        if id.len() < 3
+            || id.len() > 32
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        {
+            return Err(
+                "Agent id must be 3-32 chars of lowercase letters, digits, '-', or '_'".to_string(),
+            );
+        }
+
+        let role = input.role.trim().to_uppercase();
+        let valid_roles = [
+            "BUILDER",
+            "REVIEWER",
+            "ARCHITECT",
+            "SECURITY_AUDITOR",
+            "QA_ENGINEER",
+        ];
+        if !valid_roles.contains(&role.as_str()) {
+            return Err(format!(
+                "Unsupported role '{role}'. Must be one of: {}",
+                valid_roles.join(", ")
+            ));
+        }
+
+        let display_name = input.display_name.trim().to_string();
+        if display_name.len() < 3 || display_name.len() > 80 {
+            return Err("display_name must be between 3 and 80 characters".to_string());
+        }
+        let description = input.description.trim().to_string();
+        if description.len() < 10 {
+            return Err("description must be at least 10 characters".to_string());
+        }
+
+        let all_known_tools = [
+            "list_directory",
+            "read_file",
+            "search_workspace",
+            "write_file",
+            "apply_patch",
+            "delete_file",
+            "git_status",
+            "git_diff",
+            "run_tests",
+            "run_restricted_cmd",
+        ];
+        let readonly_tools = [
+            "list_directory",
+            "read_file",
+            "search_workspace",
+            "git_status",
+            "git_diff",
+            "run_tests",
+        ];
+        let is_readonly_role = matches!(
+            role.as_str(),
+            "REVIEWER" | "ARCHITECT" | "SECURITY_AUDITOR" | "QA_ENGINEER"
+        );
+
+        let mut sanitized_tools = Vec::new();
+        for tool in input.allowed_tools {
+            let t = tool.trim();
+            if !all_known_tools.contains(&t) {
+                return Err(format!("Unknown tool capability '{t}'"));
+            }
+            if is_readonly_role && !readonly_tools.contains(&t) {
+                return Err(format!(
+                    "Role '{role}' is least-privilege read-only/verification and cannot hold mutation tool '{t}'"
+                ));
+            }
+            if !sanitized_tools.contains(&t.to_string()) {
+                sanitized_tools.push(t.to_string());
+            }
+        }
+        if sanitized_tools.is_empty() {
+            return Err("Agent must have at least one permitted tool".to_string());
+        }
+
+        if self
+            .get_agent(&id)
+            .await
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Err(format!("Agent '{id}' is already registered"));
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let tools_json = serde_json::to_string(&sanitized_tools).map_err(|e| e.to_string())?;
+        sqlx::query(
+            "INSERT INTO agents (
+                id, role, display_name, description, status, allowed_tools_json, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, 'idle', ?5, ?6, ?6)",
+        )
+        .bind(&id)
+        .bind(&role)
+        .bind(&display_name)
+        .bind(&description)
+        .bind(&tools_json)
+        .bind(&now)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+        self.get_agent(&id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Registered agent not found".to_string())
     }
 
     pub async fn get_agent(&self, agent_id: &str) -> Result<Option<AgentSummary>, sqlx::Error> {

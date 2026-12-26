@@ -408,3 +408,36 @@ export interface UsageAnalytics {
     created_at: string;
   }>;
 }
+
+export interface RegisterAgentInput {
+  id: string;
+  role: "BUILDER" | "REVIEWER" | "ARCHITECT" | "SECURITY_AUDITOR" | "QA_ENGINEER";
+  display_name: string;
+  description: string;
+  allowed_tools: string[];
+}
+
+export interface WorkflowEvaluationReport {
+  provider: string;
+  builder_model: string;
+  reviewer_model: string;
+  total_cases: number;
+  passed_cases: number;
+  pass_rate: number;
+  avg_duration_ms: number;
+  outcomes: Array<{
+    case_id: string;
+    passed: boolean;
+    turns_used: number;
+    duration_ms: number;
+    detail: string;
+  }>;
+  operator_recommendations: string[];
+}
+
+export interface EvaluationRunRecord {
+  event_id: string;
+  timestamp: string;
+  summary: string;
+  report: WorkflowEvaluationReport;
+}

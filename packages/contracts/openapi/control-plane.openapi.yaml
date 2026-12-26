@@ -239,6 +239,11 @@ paths:
       responses:
         "200":
           description: Registered agents list
+    post:
+      summary: Register a new specialist agent with least-privilege tool validation
+      responses:
+        "201":
+          description: Specialist agent registered
 
   /api/v1/agents/{agent_id}:
     get:
@@ -524,6 +529,18 @@ paths:
       responses:
         "200":
           description: Aggregated analytics series
+
+  /api/v1/analytics/evaluations:
+    get:
+      summary: List persisted workflow evaluation benchmark runs
+      responses:
+        "200":
+          description: Evaluation run history
+    post:
+      summary: Execute isolated read-only workflow evaluation suite against configured provider
+      responses:
+        "200":
+          description: WorkflowEvaluationReport payload
 
   /api/v1/settings:
     get:

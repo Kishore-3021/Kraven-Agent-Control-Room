@@ -6,7 +6,8 @@ import hmac
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
+from dataclasses import asdict
+from typing import Annotated, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, status
@@ -14,6 +15,10 @@ from pydantic import BaseModel
 
 from app.config.settings import RuntimeSettings, get_settings
 from app.contracts.execution import AttemptExecutionRequest
+from app.evaluations.harness import (
+    WorkflowEvaluationHarness,
+    default_regression_benchmarks,
+)
 from app.execution.emitter import ControlPlaneCallbackClient
 from app.execution.manager import DuplicateAttemptError, ExecutionManager
 from app.providers.gemini.adapter import GeminiProviderAdapter
@@ -26,6 +31,12 @@ class ApprovalDecisionNotification(BaseModel):
     decision: str
     action_sha256: str
     note: str | None = None
+
+
+class EvaluationRunRequest(BaseModel):
+    provider: Literal["ollama", "gemini"] = "ollama"
+    builder_model: str = "qwen2.5-coder:7b"
+    reviewer_model: str = "qwen3.5:4b"
 
 
 def verify_internal_token(
@@ -127,6 +138,20 @@ def create_app(
             note=payload.note,
         )
         return {"delivered": delivered, "attempt_id": attempt_id}
+
+    @app.post(
+        "/internal/v1/evaluations/run",
+        dependencies=[Depends(_auth_dep)],
+    )
+    async def run_evaluations(payload: EvaluationRunRequest) -> dict[str, object]:
+        harness = WorkflowEvaluationHarness(providers)
+        report = await harness.run_suite(
+            default_regression_benchmarks(),
+            provider=payload.provider,
+            builder_model=payload.builder_model,
+            reviewer_model=payload.reviewer_model,
+        )
+        return asdict(report)
 
     return app
 

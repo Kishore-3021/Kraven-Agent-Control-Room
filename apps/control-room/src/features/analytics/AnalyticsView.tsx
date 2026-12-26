@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -8,28 +8,48 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { StatusBadge, formatTimestamp } from "../../components/StatusBadge";
 import { apiClient } from "../../services/apiClient";
 import { useControlRoom } from "../../stores/controlRoomStore";
-import type { UsageAnalytics } from "../../types/api";
+import type { EvaluationRunRecord, UsageAnalytics } from "../../types/api";
 
 export function AnalyticsView() {
   const { state } = useControlRoom();
   const [data, setData] = useState<UsageAnalytics | null>(null);
+  const [evalRuns, setEvalRuns] = useState<EvaluationRunRecord[]>([]);
+  const [evalProvider, setEvalProvider] = useState<"ollama" | "gemini">(
+    "ollama"
+  );
+  const [runningEval, setRunningEval] = useState(false);
+  const [evalError, setEvalError] = useState<string | null>(null);
+
+  const loadAnalytics = useCallback(() => {
+    Promise.all([apiClient.getUsageAnalytics(), apiClient.listEvaluations()])
+      .then(([usageRes, evalRes]) => {
+        setData(usageRes);
+        setEvalRuns(evalRes.evaluations);
+      })
+      .catch(() => null);
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    apiClient
-      .getUsageAnalytics()
-      .then((res) => {
-        if (active) setData(res);
-      })
-      .catch(() => {
-        if (active) setData(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [state.latestEventSeq]);
+    loadAnalytics();
+  }, [loadAnalytics, state.latestEventSeq]);
+
+  const handleRunEvaluations = async () => {
+    setRunningEval(true);
+    setEvalError(null);
+    try {
+      await apiClient.runEvaluations({ provider: evalProvider });
+      loadAnalytics();
+    } catch (err) {
+      setEvalError(
+        err instanceof Error ? err.message : "Workflow evaluation failed"
+      );
+    } finally {
+      setRunningEval(false);
+    }
+  };
 
   const totalTokens =
     data?.by_model.reduce((acc, m) => acc + m.total_tokens, 0) ?? 0;
@@ -147,6 +167,103 @@ export function AnalyticsView() {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Safe Workflow Evaluation & Controlled Improvement Suite */}
+      <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
+              Safe Workflow Evaluation Benchmark Suite
+            </h2>
+            <p className="text-xs text-[#667085] mt-0.5">
+              Runs isolated regression &amp; security-defect detection benchmarks and generates read-only tuning recommendations (zero autonomous self-modification)
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <select
+              value={evalProvider}
+              onChange={(e) =>
+                setEvalProvider(e.target.value as "ollama" | "gemini")
+              }
+              className="rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 text-xs"
+            >
+              <option value="ollama">Local Ollama</option>
+              <option value="gemini">Cloud Gemini</option>
+            </select>
+            <button
+              type="button"
+              disabled={runningEval}
+              onClick={handleRunEvaluations}
+              className="px-3.5 py-1.5 rounded bg-[#38BDF8] text-[#0B0D10] font-semibold text-xs hover:bg-[#7DD3FC] disabled:opacity-40 cursor-pointer"
+            >
+              {runningEval ? "Running Benchmarks..." : "Run Evaluation Suite"}
+            </button>
+          </div>
+        </div>
+
+        {evalError && (
+          <div className="rounded border border-[#EF4444]/40 bg-[#EF4444]/10 p-2.5 text-xs text-[#FCA5A5]">
+            {evalError}
+          </div>
+        )}
+
+        {evalRuns.length === 0 ? (
+          <div className="text-xs text-[#667085] py-2">
+            No workflow benchmark runs executed yet. Click &ldquo;Run Evaluation Suite&rdquo; to evaluate active provider defect detection.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {evalRuns.slice(0, 5).map((run) => (
+              <div
+                key={run.event_id}
+                className="rounded border border-[#232933] bg-[#171B22] p-3 text-xs space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <StatusBadge
+                      status={
+                        run.report.passed_cases === run.report.total_cases
+                          ? "pass"
+                          : "warn"
+                      }
+                    />
+                    <span className="font-mono text-[#E6EAF0]">
+                      {run.summary}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[11px] text-[#667085]">
+                    {formatTimestamp(run.timestamp)}
+                  </span>
+                </div>
+
+                {run.report.outcomes?.map((o) => (
+                  <div
+                    key={o.case_id}
+                    className="rounded bg-[#0B0D10] border border-[#232933] px-2.5 py-1.5 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span className="text-[#CBD5E1]">
+                      {o.case_id}: {o.detail}
+                    </span>
+                    <span className="text-[#9BA4B4] tabular-nums">
+                      {o.turns_used} turn(s) · {o.duration_ms}ms
+                    </span>
+                  </div>
+                ))}
+
+                {run.report.operator_recommendations?.length > 0 && (
+                  <div className="text-[11px] text-[#9BA4B4]">
+                    <strong className="text-[#E6EAF0]">
+                      Operator Recommendations:
+                    </strong>{" "}
+                    {run.report.operator_recommendations.join(" ")}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

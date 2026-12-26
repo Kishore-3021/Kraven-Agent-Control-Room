@@ -283,9 +283,47 @@ async fn api_idempotency_privacy_auth_and_websocket_replay_work() {
         .unwrap()
         .into_text()
         .unwrap();
-    let replay_1_json: Value = serde_json::from_str(&replay_1).unwrap();
-    assert_eq!(replay_1_json["seq"], 1);
-    assert_eq!(replay_1_json["replayed"], true);
+    let first_replay_json: Value = serde_json::from_str(&replay_1).unwrap();
+    assert_eq!(first_replay_json["seq"], 1);
+    assert_eq!(first_replay_json["replayed"], true);
+
+    // 5. Dynamic specialist agent registration enforces least-privilege read-only rules
+    let bad_agent = client
+        .post(format!("{base_url}/api/v1/agents"))
+        .json(&json!({
+            "id": "security-auditor",
+            "role": "SECURITY_AUDITOR",
+            "display_name": "Security Auditor",
+            "description": "Audits diffs for vulnerabilities.",
+            "allowed_tools": ["read_file", "write_file"]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_agent.status(), StatusCode::BAD_REQUEST);
+
+    let ok_agent = client
+        .post(format!("{base_url}/api/v1/agents"))
+        .json(&json!({
+            "id": "security-auditor",
+            "role": "SECURITY_AUDITOR",
+            "display_name": "Security Auditor",
+            "description": "Audits diffs for vulnerabilities and dependency risks.",
+            "allowed_tools": ["list_directory", "read_file", "search_workspace", "run_tests"]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_agent.status(), StatusCode::CREATED);
+    let agents_list: Value = client
+        .get(format!("{base_url}/api/v1/agents"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(agents_list["agents"].as_array().unwrap().len(), 3);
 }
 
 #[tokio::test]

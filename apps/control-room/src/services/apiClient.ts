@@ -3,17 +3,20 @@ import type {
   AgentSummary,
   ApprovalRecord,
   ArtifactRecord,
+  EvaluationRunRecord,
   EventEnvelope,
   MemoryEntry,
   ModelUsageSummary,
   OverviewSnapshot,
   ProviderConfigRecord,
+  RegisterAgentInput,
   RoutingPolicy,
   SystemHealth,
   TaskCreateInput,
   TaskDetail,
   TaskSummary,
   UsageAnalytics,
+  WorkflowEvaluationReport,
 } from "../types/api";
 
 const BASE_HTTP_URL =
@@ -67,6 +70,11 @@ export const apiClient = {
     ),
 
   listAgents: () => request<{ agents: AgentSummary[] }>("/api/v1/agents"),
+  registerAgent: (input: RegisterAgentInput) =>
+    request<AgentSummary>("/api/v1/agents", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   getAgentDetail: (agentId: string) =>
     request<AgentDetail>(`/api/v1/agents/${encodeURIComponent(agentId)}`),
 
@@ -199,6 +207,19 @@ export const apiClient = {
     }),
 
   getUsageAnalytics: () => request<UsageAnalytics>("/api/v1/analytics/usage"),
+  listEvaluations: () =>
+    request<{ evaluations: EvaluationRunRecord[] }>(
+      "/api/v1/analytics/evaluations"
+    ),
+  runEvaluations: (input: {
+    provider: "ollama" | "gemini";
+    builder_model?: string;
+    reviewer_model?: string;
+  }) =>
+    request<WorkflowEvaluationReport>("/api/v1/analytics/evaluations", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   getSettings: () =>
     request<{
       settings: Record<

@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import httpx
+
+from app.config.settings import RuntimeSettings
 from app.contracts.providers import ChatTurn, ModelInvocationResult
 from app.evaluations.harness import (
     WorkflowEvaluationHarness,
     default_regression_benchmarks,
 )
+from app.main import create_app
 from app.providers.base import LLMProvider
 from app.providers.router import ProviderCoordinator
 
@@ -86,3 +90,21 @@ async def test_workflow_evaluation_harness_measures_defect_detection_safely() ->
     assert report.passed_cases == 1
     assert report.pass_rate == 1.0
     assert len(report.operator_recommendations) >= 1
+
+    # Verify /internal/v1/evaluations/run HTTP endpoint
+    cfg = RuntimeSettings(CONTROL_PLANE_INTERNAL_TOKEN="eval-endpoint-token-12345")
+    app = create_app(
+        settings_override=cfg,
+        providers_override=ProviderCoordinator(gemini=prov, ollama=prov),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://runtime.local",
+    ) as client:
+        resp = await client.post(
+            "/internal/v1/evaluations/run",
+            headers={"X-Internal-Token": cfg.internal_token},
+            json={"provider": "ollama"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["pass_rate"] == 1.0

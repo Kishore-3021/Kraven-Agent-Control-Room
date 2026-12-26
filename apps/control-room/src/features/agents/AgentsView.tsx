@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   StatusBadge,
   formatRelativeTime,
@@ -6,12 +6,37 @@ import {
 } from "../../components/StatusBadge";
 import { apiClient } from "../../services/apiClient";
 import { useControlRoom } from "../../stores/controlRoomStore";
-import type { AgentDetail } from "../../types/api";
+import type { AgentDetail, RegisterAgentInput } from "../../types/api";
+
+const READONLY_TOOL_PRESET = [
+  "list_directory",
+  "read_file",
+  "search_workspace",
+  "git_status",
+  "git_diff",
+  "run_tests",
+];
+
+const BUILDER_TOOL_PRESET = [
+  ...READONLY_TOOL_PRESET,
+  "write_file",
+  "apply_patch",
+  "delete_file",
+  "run_restricted_cmd",
+];
 
 export function AgentsView() {
-  const { state, dispatch } = useControlRoom();
+  const { state, dispatch, refreshAll } = useControlRoom();
   const [detail, setDetail] = useState<AgentDetail | null>(null);
   const [loading, setLoading] = useState(false);
+  const [showRegister, setShowRegister] = useState(false);
+  const [regId, setRegId] = useState("");
+  const [regRole, setRegRole] =
+    useState<RegisterAgentInput["role"]>("SECURITY_AUDITOR");
+  const [regName, setRegName] = useState("");
+  const [regDesc, setRegDesc] = useState("");
+  const [regError, setRegError] = useState<string | null>(null);
+  const [regBusy, setRegBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -34,16 +59,147 @@ export function AgentsView() {
 
   const agent = detail?.agent;
 
+  const handleRegisterAgent = async (e: FormEvent) => {
+    e.preventDefault();
+    setRegError(null);
+    setRegBusy(true);
+    try {
+      const allowed_tools =
+        regRole === "BUILDER" ? BUILDER_TOOL_PRESET : READONLY_TOOL_PRESET;
+      const created = await apiClient.registerAgent({
+        id: regId.trim().toLowerCase(),
+        role: regRole,
+        display_name: regName.trim(),
+        description: regDesc.trim(),
+        allowed_tools,
+      });
+      await refreshAll();
+      setShowRegister(false);
+      setRegId("");
+      setRegName("");
+      setRegDesc("");
+      dispatch({ type: "NAVIGATE", section: "agents", agentId: created.id });
+    } catch (err) {
+      setRegError(err instanceof Error ? err.message : "Failed registering agent");
+    } finally {
+      setRegBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight">
-          Agent Monitoring &amp; Inspection
-        </h1>
-        <p className="text-xs text-[#9BA4B4]">
-          Dedicated operational telemetry, tool execution audit, inter-agent communications, and history per agent
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">
+            Agent Monitoring &amp; Extensible Registry
+          </h1>
+          <p className="text-xs text-[#9BA4B4]">
+            Dedicated operational telemetry, tool execution audit, inter-agent communications, and specialist agent registration
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowRegister((v) => !v)}
+          className="px-3 py-1.5 rounded border border-[#2E3644] bg-[#171B22] text-xs font-medium text-[#E6EAF0] hover:border-[#38BDF8] cursor-pointer"
+        >
+          {showRegister ? "Close Form" : "+ Register Specialist Agent"}
+        </button>
       </div>
+
+      {showRegister && (
+        <form
+          onSubmit={handleRegisterAgent}
+          className="rounded-md border border-[#2E3644] bg-[#111419] p-4 space-y-3 text-xs"
+        >
+          <div className="font-mono uppercase tracking-wider text-[#38BDF8]">
+            Register New Specialist Agent (Least-Privilege Enforced)
+          </div>
+          {regError && (
+            <div className="rounded border border-[#EF4444]/40 bg-[#EF4444]/10 p-2.5 text-[#FCA5A5]">
+              {regError}
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[#9BA4B4] mb-1">
+                Agent ID (slug)
+              </label>
+              <input
+                type="text"
+                value={regId}
+                onChange={(e) => setRegId(e.target.value)}
+                placeholder="e.g., security-auditor"
+                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 font-mono"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-[#9BA4B4] mb-1">
+                Specialist Role
+              </label>
+              <select
+                value={regRole}
+                onChange={(e) =>
+                  setRegRole(e.target.value as RegisterAgentInput["role"])
+                }
+                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5"
+              >
+                <option value="SECURITY_AUDITOR">
+                  SECURITY_AUDITOR (Read-Only + Tests)
+                </option>
+                <option value="ARCHITECT">ARCHITECT (Read-Only + Tests)</option>
+                <option value="QA_ENGINEER">
+                  QA_ENGINEER (Read-Only + Tests)
+                </option>
+                <option value="REVIEWER">REVIEWER (Read-Only + Tests)</option>
+                <option value="BUILDER">
+                  BUILDER (Isolated Worktree Write + Tests)
+                </option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[#9BA4B4] mb-1">Display Name</label>
+              <input
+                type="text"
+                value={regName}
+                onChange={(e) => setRegName(e.target.value)}
+                placeholder="e.g., Security Auditor"
+                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5"
+                required
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-[#9BA4B4] mb-1">
+              Role Description &amp; Mandate
+            </label>
+            <input
+              type="text"
+              value={regDesc}
+              onChange={(e) => setRegDesc(e.target.value)}
+              placeholder="Audits changes for injection flaws, path traversal, secret exposure, and unsafe dependencies."
+              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5"
+              required
+            />
+          </div>
+          <div className="flex items-center justify-between pt-1">
+            <span className="font-mono text-[11px] text-[#667085]">
+              Assigned Tools:{" "}
+              {(regRole === "BUILDER"
+                ? BUILDER_TOOL_PRESET
+                : READONLY_TOOL_PRESET
+              ).join(", ")}
+            </span>
+            <button
+              type="submit"
+              disabled={regBusy}
+              className="px-3.5 py-1.5 rounded bg-[#38BDF8] text-[#0B0D10] font-semibold cursor-pointer"
+            >
+              {regBusy ? "Registering..." : "Register Agent"}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Agent Selector Tabs */}
       <div className="flex flex-wrap gap-2">

@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
 
+use crate::agents::RegisterAgentInput;
 use crate::api::error::ApiError;
 use crate::api::AppState;
 use crate::approvals::ApprovalDecisionInput;
@@ -104,6 +105,49 @@ pub async fn emergency_stop(State(state): State<AppState>) -> Result<Json<Value>
 pub async fn list_agents(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let agents = state.agents.list_agents().await?;
     Ok(Json(json!({ "agents": agents })))
+}
+
+pub async fn register_agent(
+    State(state): State<AppState>,
+    Json(input): Json<RegisterAgentInput>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let created = state
+        .agents
+        .register_agent(input)
+        .await
+        .map_err(|m| ApiError::bad_request("AGENT_REGISTRATION_ERROR", m))?;
+
+    let _ = state
+        .events
+        .emit(NewEvent {
+            event_id: None,
+            timestamp: None,
+            event_type: "agent.idle".to_string(),
+            category: "agent".to_string(),
+            source: "control_plane.agents".to_string(),
+            correlation_id: "cor_agent_registration".to_string(),
+            task_id: None,
+            attempt_id: None,
+            agent_id: Some(created.id.clone()),
+            severity: "info".to_string(),
+            summary: format!(
+                "Registered specialist agent '{}' (role={}, tools={})",
+                created.display_name,
+                created.role,
+                created.allowed_tools.len()
+            ),
+            payload: json!({
+                "agent_id": created.id,
+                "role": created.role,
+                "allowed_tools": created.allowed_tools,
+            }),
+        })
+        .await;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::to_value(created).unwrap()),
+    ))
 }
 
 pub async fn get_agent(
@@ -476,6 +520,135 @@ pub async fn delete_memory(
 pub async fn get_analytics_usage(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let usage = state.models.get_usage_analytics().await?;
     Ok(Json(usage))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RunEvaluationsInput {
+    pub provider: Option<String>,
+    pub builder_model: Option<String>,
+    pub reviewer_model: Option<String>,
+}
+
+pub async fn list_evaluations(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let events = state
+        .events
+        .query_events(&EventFilter {
+            category: Some("test".to_string()),
+            event_type: Some("test.executed".to_string()),
+            limit: Some(50),
+            ..Default::default()
+        })
+        .await?;
+
+    let runs: Vec<Value> = events
+        .into_iter()
+        .filter(|e| e.source == "control_plane.evaluations")
+        .rev()
+        .map(|e| {
+            json!({
+                "event_id": e.event_id,
+                "timestamp": e.timestamp,
+                "summary": e.summary,
+                "report": e.payload,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "evaluations": runs })))
+}
+
+pub async fn run_evaluations(
+    State(state): State<AppState>,
+    Json(input): Json<RunEvaluationsInput>,
+) -> Result<Json<Value>, ApiError> {
+    let provider = input.provider.unwrap_or_else(|| "ollama".to_string());
+    let cfgs = state.models.list_provider_configs().await?;
+    let p_cfg = cfgs.iter().find(|c| c.provider == provider);
+
+    let builder_model = input.builder_model.unwrap_or_else(|| {
+        p_cfg
+            .map(|c| c.default_builder_model.clone())
+            .unwrap_or_else(|| "qwen2.5-coder:7b".to_string())
+    });
+    let reviewer_model = input.reviewer_model.unwrap_or_else(|| {
+        p_cfg
+            .map(|c| c.default_reviewer_model.clone())
+            .unwrap_or_else(|| "qwen3.5:4b".to_string())
+    });
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .build()
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+
+    let url = format!(
+        "{}/internal/v1/evaluations/run",
+        state.config.agent_runtime_url
+    );
+    let resp = client
+        .post(&url)
+        .header("X-Internal-Token", &state.config.internal_token)
+        .json(&json!({
+            "provider": provider,
+            "builder_model": builder_model,
+            "reviewer_model": reviewer_model,
+        }))
+        .send()
+        .await
+        .map_err(|e| ApiError::bad_request("RUNTIME_UNREACHABLE", e.to_string()))?;
+
+    if !resp.status().is_success() {
+        let code = resp.status();
+        let txt = resp.text().await.unwrap_or_default();
+        return Err(ApiError::bad_request(
+            "EVALUATION_RUN_FAILED",
+            format!("Runtime returned HTTP {code}: {txt}"),
+        ));
+    }
+
+    let report: Value = resp
+        .json()
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+
+    let passed = report
+        .get("passed_cases")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let total = report
+        .get("total_cases")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let avg_ms = report
+        .get("avg_duration_ms")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+
+    let _ = state
+        .events
+        .emit(NewEvent {
+            event_id: None,
+            timestamp: None,
+            event_type: "test.executed".to_string(),
+            category: "test".to_string(),
+            source: "control_plane.evaluations".to_string(),
+            correlation_id: "cor_workflow_evaluation".to_string(),
+            task_id: None,
+            attempt_id: None,
+            agent_id: None,
+            severity: if passed == total {
+                "info".to_string()
+            } else {
+                "warn".to_string()
+            },
+            summary: format!(
+                "Workflow evaluation ({provider}: {builder_model} / {reviewer_model}): {passed}/{total} passed (avg {avg_ms}ms)"
+            ),
+            payload: report.clone(),
+        })
+        .await;
+
+    Ok(Json(report))
 }
 
 pub async fn get_settings(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {

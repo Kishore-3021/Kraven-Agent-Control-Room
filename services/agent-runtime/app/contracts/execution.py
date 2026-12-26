@@ -46,7 +46,13 @@ class AttemptExecutionRequest(BaseModel):
     task_id: str
     correlation_id: str
     agent_id: str
-    role: Literal["BUILDER", "REVIEWER"]
+    role: Literal[
+        "BUILDER",
+        "REVIEWER",
+        "ARCHITECT",
+        "SECURITY_AUDITOR",
+        "QA_ENGINEER",
+    ]
     phase: Literal["build", "review"]
     revision_number: int = Field(ge=0, le=5)
     privacy_level: Literal["public", "internal", "restricted_local"]

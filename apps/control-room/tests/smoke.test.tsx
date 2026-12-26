@@ -33,6 +33,19 @@ describe("Control Room Operations Console", () => {
       expect(within(nav).getByRole("button", { name: new RegExp(label, "i") })).toBeInTheDocument();
     }
 
+    fireEvent.click(within(nav).getByRole("button", { name: /02 Agents/i }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /\+ Register Specialist Agent/i })
+    );
+    expect(
+      screen.getByText(/Register New Specialist Agent/i)
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("button", { name: /07 Analytics/i }));
+    expect(
+      screen.getByText(/Safe Workflow Evaluation Benchmark Suite/i)
+    ).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: /08 Approvals/i }));
     expect(
       screen.getByText(/Human-in-the-Loop Approval Center/i)

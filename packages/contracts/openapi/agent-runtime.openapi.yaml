@@ -162,3 +162,10 @@ paths:
       responses:
         "200":
           description: Decision delivered to waiting attempt coroutine
+
+  /internal/v1/evaluations/run:
+    post:
+      summary: Execute reproducible isolated Builder/Reviewer workflow evaluation benchmarks
+      responses:
+        "200":
+          description: WorkflowEvaluationReport payload
