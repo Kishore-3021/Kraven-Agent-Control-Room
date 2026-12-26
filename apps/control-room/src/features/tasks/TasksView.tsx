@@ -221,9 +221,17 @@ export function TasksView() {
                     </div>
                     <div className="text-[11px] font-mono text-[#667085] mt-1">
                       id: {detail.task.id} · branch:{" "}
-                      {detail.task.git_branch_name || "pending"} · revision:{" "}
-                      {detail.task.current_revision}/{detail.task.max_revisions}{" "}
-                      · Est. spend: ${detail.task.spent_est_usd.toFixed(4)}
+                      {detail.task.git_branch_name || "pending"} · agents:{" "}
+                      <span className="text-[#38BDF8]">
+                        @{detail.task.builder_agent_id || "builder"}
+                      </span>{" "}
+                      &rarr;{" "}
+                      <span className="text-[#C4B5FD]">
+                        @{detail.task.reviewer_agent_id || "reviewer"}
+                      </span>{" "}
+                      · revision: {detail.task.current_revision}/
+                      {detail.task.max_revisions} · Est. spend: $
+                      {detail.task.spent_est_usd.toFixed(4)}
                     </div>
                   </div>
 
@@ -286,6 +294,51 @@ export function TasksView() {
                 <p className="text-xs text-[#CBD5E1] whitespace-pre-line">
                   {detail.task.description}
                 </p>
+
+                {/* Bounded Collaboration Pipeline Stepper */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 pt-1">
+                  {[
+                    { key: "queued", label: "1. Queued" },
+                    {
+                      key: "building",
+                      label: `2. Build (@${detail.task.builder_agent_id || "builder"})`,
+                    },
+                    {
+                      key: "reviewing",
+                      label: `3. Review (@${detail.task.reviewer_agent_id || "reviewer"})`,
+                    },
+                    { key: "awaiting_approval", label: "4. Approval Gate" },
+                    { key: "completed", label: "5. Completed" },
+                  ].map((step, idx) => {
+                    const statusOrder: Record<string, number> = {
+                      queued: 0,
+                      preparing_workspace: 1,
+                      building: 1,
+                      revision_requested: 1,
+                      reviewing: 2,
+                      awaiting_approval: 3,
+                      completed: 4,
+                    };
+                    const currentIdx = statusOrder[detail.task.status] ?? -1;
+                    const isDone =
+                      detail.task.status === "completed" || idx < currentIdx;
+                    const isActive =
+                      detail.task.status !== "completed" && idx === currentIdx;
+                    const tone = isDone
+                      ? "border-[#10B981]/40 bg-[#10B981]/10 text-[#34D399]"
+                      : isActive
+                        ? "border-[#38BDF8] bg-[#38BDF8]/12 text-[#38BDF8]"
+                        : "border-[#232933] bg-[#0E1116] text-[#667085]";
+                    return (
+                      <div
+                        key={step.key}
+                        className={`rounded border px-2.5 py-1.5 text-[11px] font-mono truncate ${tone}`}
+                      >
+                        {step.label}
+                      </div>
+                    );
+                  })}
+                </div>
 
                 {detail.task.failure_message && (
                   <div className="rounded border border-[#EF4444]/40 bg-[#EF4444]/10 p-3 text-xs text-[#FCA5A5]">

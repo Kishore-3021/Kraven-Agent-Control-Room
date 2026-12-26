@@ -29,6 +29,8 @@ pub struct TaskCreateInput {
     #[serde(default = "default_provider")]
     pub preferred_provider: String,
     pub preferred_model: Option<String>,
+    pub builder_agent_id: Option<String>,
+    pub reviewer_agent_id: Option<String>,
     pub max_revisions: Option<i64>,
     pub max_turns_per_attempt: Option<i64>,
     pub timeout_seconds: Option<i64>,
@@ -54,6 +56,8 @@ pub struct TaskSummary {
     pub acceptance_criteria: Vec<String>,
     pub status: String,
     pub assigned_agent_id: Option<String>,
+    pub builder_agent_id: String,
+    pub reviewer_agent_id: String,
     pub privacy_level: String,
     pub complexity_hint: String,
     pub preferred_provider: String,
@@ -172,6 +176,61 @@ impl TaskService {
         let canonical_ws = validate_target_workspace_path(&input.target_workspace_path)?;
         let ws_display = strip_verbatim_prefix(&canonical_ws);
 
+        let builder_agent_id = input
+            .builder_agent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("builder")
+            .to_string();
+        let reviewer_agent_id = input
+            .reviewer_agent_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("reviewer")
+            .to_string();
+
+        let builder_role: Option<String> =
+            sqlx::query_scalar("SELECT role FROM agents WHERE id = ?1")
+                .bind(&builder_agent_id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        match builder_role.as_deref() {
+            Some("BUILDER") => {}
+            Some(r) => {
+                return Err(format!(
+                    "Assigned builder_agent_id '{builder_agent_id}' has role '{r}'; must be BUILDER"
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "Assigned builder_agent_id '{builder_agent_id}' is not registered"
+                ));
+            }
+        }
+
+        let reviewer_role: Option<String> =
+            sqlx::query_scalar("SELECT role FROM agents WHERE id = ?1")
+                .bind(&reviewer_agent_id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        match reviewer_role.as_deref() {
+            Some("REVIEWER" | "SECURITY_AUDITOR" | "ARCHITECT" | "QA_ENGINEER") => {}
+            Some(r) => {
+                return Err(format!(
+                    "Assigned reviewer_agent_id '{reviewer_agent_id}' has role '{r}'; must be a review/audit role"
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "Assigned reviewer_agent_id '{reviewer_agent_id}' is not registered"
+                ));
+            }
+        }
+
         // Idempotency check
         if let Some(ref idem) = idempotency_key {
             if let Some(existing) = self
@@ -205,14 +264,16 @@ impl TaskService {
         sqlx::query(
             "INSERT INTO tasks (
                 id, idempotency_key, title, description, acceptance_criteria_json,
-                status, privacy_level, complexity_hint, preferred_provider, preferred_model,
-                target_workspace_path, current_revision, max_revisions, max_turns_per_attempt,
-                timeout_seconds, budget_usd, spent_est_usd, correlation_id, created_at, updated_at
+                status, builder_agent_id, reviewer_agent_id, privacy_level, complexity_hint,
+                preferred_provider, preferred_model, target_workspace_path, current_revision,
+                max_revisions, max_turns_per_attempt, timeout_seconds, budget_usd,
+                spent_est_usd, correlation_id, created_at, updated_at
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5,
                 'queued', ?6, ?7, ?8, ?9,
-                ?10, 0, ?11, ?12,
-                ?13, ?14, 0.0, ?15, ?16, ?16
+                ?10, ?11, ?12, 0,
+                ?13, ?14, ?15, ?16,
+                0.0, ?17, ?18, ?18
              )",
         )
         .bind(&id)
@@ -220,6 +281,8 @@ impl TaskService {
         .bind(&title)
         .bind(&description)
         .bind(&criteria_json)
+        .bind(&builder_agent_id)
+        .bind(&reviewer_agent_id)
         .bind(&input.privacy_level)
         .bind(&input.complexity_hint)
         .bind(&input.preferred_provider)
@@ -1218,6 +1281,12 @@ impl TaskService {
             acceptance_criteria: serde_json::from_str(&crit_str).unwrap_or_default(),
             status: r.get("status"),
             assigned_agent_id: r.get("assigned_agent_id"),
+            builder_agent_id: r
+                .try_get("builder_agent_id")
+                .unwrap_or_else(|_| "builder".to_string()),
+            reviewer_agent_id: r
+                .try_get("reviewer_agent_id")
+                .unwrap_or_else(|_| "reviewer".to_string()),
             privacy_level: r.get("privacy_level"),
             complexity_hint: r.get("complexity_hint"),
             preferred_provider: r.get("preferred_provider"),

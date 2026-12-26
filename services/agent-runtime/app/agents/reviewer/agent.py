@@ -72,6 +72,27 @@ Set `final_report` to `null` when calling a tool, and populate `final_report` wh
 """
 
 
+_ROLE_SPECIALIZATION_DIRECTIVES: dict[str, str] = {
+    "REVIEWER": (
+        "ROLE FOCUS (REVIEWER): Perform balanced staff-level code review covering "
+        "functional correctness, acceptance criteria, error handling, and test quality."
+    ),
+    "SECURITY_AUDITOR": (
+        "ROLE FOCUS (SECURITY_AUDITOR): Prioritize security vulnerability discovery — "
+        "injection flaws (SQL/command/XSS), path traversal, auth bypass, secret exposure, "
+        "unsafe deserialization, and denial-of-service vectors — alongside criteria checks."
+    ),
+    "ARCHITECT": (
+        "ROLE FOCUS (ARCHITECT): Prioritize module boundaries, separation of concerns, "
+        "API contract fidelity, coupling, concurrency safety, and long-term maintainability."
+    ),
+    "QA_ENGINEER": (
+        "ROLE FOCUS (QA_ENGINEER): Prioritize boundary conditions, negative/error-path test "
+        "coverage, determinism, and independent test execution verification."
+    ),
+}
+
+
 class ReviewerAgent(BaseBoundedAgent):
     """Independently inspects Builder worktree state with read-only + test-execution privileges."""
 
@@ -90,9 +111,13 @@ class ReviewerAgent(BaseBoundedAgent):
             req.authoritative_git_diff or ""
         ).strip() or "(EMPTY GIT DIFF — NO FILES MODIFIED)"
         builder_summary = json.dumps(req.builder_report_for_review or {}, indent=2)
+        role_directive = _ROLE_SPECIALIZATION_DIRECTIVES.get(
+            req.role, _ROLE_SPECIALIZATION_DIRECTIVES["REVIEWER"]
+        )
 
         system_msg = (
             f"{REVIEWER_SYSTEM_PROMPT}\n\n"
+            f"{role_directive}\n\n"
             f"PERMITTED READ-ONLY & TEST TOOLS:\n{tools.describe_permitted_tools()}\n\n"
             f"MEMORY CONTEXT:\n{format_memory_context_block(req.memory_context)}"
         )

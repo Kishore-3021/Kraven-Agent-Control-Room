@@ -323,11 +323,25 @@ impl Orchestrator {
         } else {
             "build"
         };
-        let (agent_id, role) = if phase == "review" {
-            ("reviewer", "REVIEWER")
+        let agent_id_str = if phase == "review" {
+            task.reviewer_agent_id.clone()
         } else {
-            ("builder", "BUILDER")
+            task.builder_agent_id.clone()
         };
+        let agent_id = agent_id_str.as_str();
+        let role_string: String = sqlx::query_scalar("SELECT role FROM agents WHERE id = ?1")
+            .bind(agent_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| {
+                if phase == "review" {
+                    "REVIEWER".to_string()
+                } else {
+                    "BUILDER".to_string()
+                }
+            });
+        let role = role_string.as_str();
 
         // Ensure runtime & providers health snapshot is fresh before routing
         let health = self.monitoring.probe_dependencies().await;
@@ -1091,7 +1105,7 @@ impl Orchestrator {
                 &task.id,
                 &task.correlation_id,
                 Some(attempt_id),
-                Some("builder"),
+                Some(&task.builder_agent_id),
                 "builder_report",
                 &format!("builder-report-rev{revision_number}.json"),
                 None,
@@ -1248,12 +1262,14 @@ impl Orchestrator {
             "INSERT INTO agent_messages (
                 id, task_id, attempt_id, revision_number, from_agent_id, to_agent_id,
                 message_type, summary, structured_content_json, created_at
-             ) VALUES (?1, ?2, ?3, ?4, 'builder', 'reviewer', ?5, ?6, ?7, ?8)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )
         .bind(&msg_id)
         .bind(&task.id)
         .bind(attempt_id)
         .bind(revision_number)
+        .bind(&task.builder_agent_id)
+        .bind(&task.reviewer_agent_id)
         .bind(msg_type)
         .bind(&summary)
         .bind(&content_str)
@@ -1286,17 +1302,19 @@ impl Orchestrator {
                 correlation_id: task.correlation_id.clone(),
                 task_id: Some(task.id.clone()),
                 attempt_id: Some(attempt_id.to_string()),
-                agent_id: Some("builder".to_string()),
+                agent_id: Some(task.builder_agent_id.clone()),
                 severity: "info".to_string(),
                 summary: format!(
-                    "BUILDER -> REVIEWER (rev {}): {}",
+                    "{} -> {} (rev {}): {}",
+                    task.builder_agent_id.to_uppercase(),
+                    task.reviewer_agent_id.to_uppercase(),
                     revision_number,
                     truncate_str(&summary, 180)
                 ),
                 payload: serde_json::json!({
                     "message_id": msg_id,
-                    "from": "builder",
-                    "to": "reviewer",
+                    "from": task.builder_agent_id,
+                    "to": task.reviewer_agent_id,
                     "message_type": msg_type,
                     "revision": revision_number,
                 }),
@@ -1333,7 +1351,7 @@ impl Orchestrator {
                 &task.id,
                 &task.correlation_id,
                 Some(attempt_id),
-                Some("reviewer"),
+                Some(&task.reviewer_agent_id),
                 "reviewer_report",
                 &format!("reviewer-report-rev{revision_number}.json"),
                 None,
@@ -1425,12 +1443,14 @@ impl Orchestrator {
                     "INSERT INTO agent_messages (
                         id, task_id, attempt_id, revision_number, from_agent_id, to_agent_id,
                         message_type, summary, structured_content_json, created_at
-                     ) VALUES (?1, ?2, ?3, ?4, 'reviewer', 'builder', 'verification_verdict', ?5, ?6, ?7)",
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'verification_verdict', ?7, ?8, ?9)",
                 )
                 .bind(&msg_id)
                 .bind(&task.id)
                 .bind(attempt_id)
                 .bind(revision_number)
+                .bind(&task.reviewer_agent_id)
+                .bind(&task.builder_agent_id)
                 .bind(&summary)
                 .bind(&content_str)
                 .bind(&now)
@@ -1457,10 +1477,11 @@ impl Orchestrator {
                         correlation_id: task.correlation_id.clone(),
                         task_id: Some(task.id.clone()),
                         attempt_id: Some(attempt_id.to_string()),
-                        agent_id: Some("reviewer".to_string()),
+                        agent_id: Some(task.reviewer_agent_id.clone()),
                         severity: "info".to_string(),
                         summary: format!(
-                            "REVIEWER verified PASS (rev {}): {}",
+                            "{} verified PASS (rev {}): {}",
+                            task.reviewer_agent_id.to_uppercase(),
                             revision_number,
                             truncate_str(&summary, 180)
                         ),
@@ -1553,12 +1574,14 @@ impl Orchestrator {
                 "INSERT INTO agent_messages (
                     id, task_id, attempt_id, revision_number, from_agent_id, to_agent_id,
                     message_type, summary, structured_content_json, created_at
-                 ) VALUES (?1, ?2, ?3, ?4, 'reviewer', 'builder', 'review_findings', ?5, ?6, ?7)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'review_findings', ?7, ?8, ?9)",
             )
             .bind(&msg_id)
             .bind(&task.id)
             .bind(attempt_id)
             .bind(revision_number)
+            .bind(&task.reviewer_agent_id)
+            .bind(&task.builder_agent_id)
             .bind(&summary)
             .bind(&content_str)
             .bind(&now)
@@ -1592,11 +1615,15 @@ impl Orchestrator {
                     correlation_id: task.correlation_id.clone(),
                     task_id: Some(task.id.clone()),
                     attempt_id: Some(attempt_id.to_string()),
-                    agent_id: Some("reviewer".to_string()),
+                    agent_id: Some(task.reviewer_agent_id.clone()),
                     severity: "warn".to_string(),
                     summary: format!(
-                        "REVIEWER -> BUILDER: {} blocking finding(s); scheduling revision {}/{}",
-                        blocking_defect_count, next_rev, task.max_revisions
+                        "{} -> {}: {} blocking finding(s); scheduling revision {}/{}",
+                        task.reviewer_agent_id.to_uppercase(),
+                        task.builder_agent_id.to_uppercase(),
+                        blocking_defect_count,
+                        next_rev,
+                        task.max_revisions
                     ),
                     payload: serde_json::json!({
                         "blocking_defects": blocking_defect_count,

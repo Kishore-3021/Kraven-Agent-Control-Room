@@ -88,6 +88,12 @@ components:
           default: auto
         preferred_model:
           type: [string, "null"]
+        builder_agent_id:
+          type: string
+          default: builder
+        reviewer_agent_id:
+          type: string
+          default: reviewer
         max_revisions:
           type: integer
           minimum: 0

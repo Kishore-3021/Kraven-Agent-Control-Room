@@ -244,21 +244,34 @@ impl ModelService {
     ) -> Result<ResolvedRoute, RoutingBlockError> {
         let ollama_cfg = providers.iter().find(|p| p.provider == "ollama");
         let gemini_cfg = providers.iter().find(|p| p.provider == "gemini");
-        let local_default_model = match input.role.as_str() {
-            "REVIEWER" => ollama_cfg
-                .map(|c| c.default_reviewer_model.clone())
-                .unwrap_or_else(|| "qwen3.5:4b".to_string()),
-            _ => ollama_cfg
-                .map(|c| c.default_builder_model.clone())
-                .unwrap_or_else(|| "qwen2.5-coder:7b".to_string()),
+        let is_review_role = matches!(
+            input.role.as_str(),
+            "REVIEWER" | "SECURITY_AUDITOR" | "ARCHITECT" | "QA_ENGINEER"
+        );
+        let effective_policy_role = if policy.role_rules.contains_key(&input.role) {
+            input.role.as_str()
+        } else if is_review_role {
+            "REVIEWER"
+        } else {
+            "BUILDER"
         };
-        let cloud_default_model = match input.role.as_str() {
-            "REVIEWER" => gemini_cfg
+        let local_default_model = if is_review_role {
+            ollama_cfg
                 .map(|c| c.default_reviewer_model.clone())
-                .unwrap_or_else(|| "gemini-2.5-pro".to_string()),
-            _ => gemini_cfg
+                .unwrap_or_else(|| "qwen3.5:4b".to_string())
+        } else {
+            ollama_cfg
                 .map(|c| c.default_builder_model.clone())
-                .unwrap_or_else(|| "gemini-2.5-flash".to_string()),
+                .unwrap_or_else(|| "qwen2.5-coder:7b".to_string())
+        };
+        let cloud_default_model = if is_review_role {
+            gemini_cfg
+                .map(|c| c.default_reviewer_model.clone())
+                .unwrap_or_else(|| "gemini-2.5-pro".to_string())
+        } else {
+            gemini_cfg
+                .map(|c| c.default_builder_model.clone())
+                .unwrap_or_else(|| "gemini-2.5-flash".to_string())
         };
 
         // HARD PRIVACY INVARIANT: restricted_local NEVER routes or falls back to cloud
@@ -399,7 +412,7 @@ impl ModelService {
 
         let target = policy
             .role_rules
-            .get(&input.role)
+            .get(effective_policy_role)
             .map(|profile| match input.complexity_hint.as_str() {
                 "lightweight" => profile.lightweight.clone(),
                 "complex" => profile.complex.clone(),
@@ -410,7 +423,7 @@ impl ModelService {
                 model: local_default_model.clone(),
             });
 
-        // Cross-provider independence check for REVIEWER when enabled
+        // Cross-provider independence check for REVIEWER / specialist auditors when enabled
         let mut chosen_provider = target.provider;
         let mut chosen_model = target.model;
         let mut reason = format!(
@@ -418,7 +431,7 @@ impl ModelService {
             input.role, input.complexity_hint
         );
 
-        if input.role == "REVIEWER"
+        if is_review_role
             && policy.prefer_cross_provider_review
             && input.builder_provider_used.as_deref() == Some("ollama")
             && input.gemini_available

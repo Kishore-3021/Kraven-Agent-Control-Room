@@ -157,6 +157,8 @@ export interface TaskSummary {
   acceptance_criteria: string[];
   status: TaskStatus;
   assigned_agent_id: string | null;
+  builder_agent_id?: string;
+  reviewer_agent_id?: string;
   privacy_level: PrivacyLevel;
   complexity_hint: ComplexityHint;
   preferred_provider: "auto" | "gemini" | "ollama";
@@ -191,6 +193,8 @@ export interface TaskCreateInput {
   complexity_hint: ComplexityHint;
   preferred_provider: "auto" | "gemini" | "ollama";
   preferred_model?: string | null;
+  builder_agent_id?: string;
+  reviewer_agent_id?: string;
   max_revisions?: number;
   max_turns_per_attempt?: number;
   timeout_seconds?: number;

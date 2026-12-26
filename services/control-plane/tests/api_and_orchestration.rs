@@ -324,6 +324,38 @@ async fn api_idempotency_privacy_auth_and_websocket_replay_work() {
         .await
         .unwrap();
     assert_eq!(agents_list["agents"].as_array().unwrap().len(), 3);
+
+    // 6. Specialist agent task assignment enforces role separation (SECURITY_AUDITOR cannot be builder)
+    let bad_assign = client
+        .post(format!("{base_url}/api/v1/tasks"))
+        .json(&json!({
+            "title": "Invalid role assignment check",
+            "description": "Attempt assigning read-only security-auditor as builder.",
+            "acceptance_criteria": ["Must reject"],
+            "target_workspace_path": cfg.repo_root.to_string_lossy(),
+            "builder_agent_id": "security-auditor"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_assign.status(), StatusCode::BAD_REQUEST);
+
+    let ok_assign = client
+        .post(format!("{base_url}/api/v1/tasks"))
+        .json(&json!({
+            "title": "Audit auth token parser",
+            "description": "Build and audit auth token validation helper.",
+            "acceptance_criteria": ["Passes security audit"],
+            "target_workspace_path": cfg.repo_root.to_string_lossy(),
+            "builder_agent_id": "builder",
+            "reviewer_agent_id": "security-auditor"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_assign.status(), StatusCode::CREATED);
+    let assigned_task: Value = ok_assign.json().await.unwrap();
+    assert_eq!(assigned_task["reviewer_agent_id"], "security-auditor");
 }
 
 #[tokio::test]
@@ -373,6 +405,8 @@ async fn bounded_builder_reviewer_revision_and_merge_approval_workflow() {
                 complexity_hint: "complex".into(),
                 preferred_provider: "gemini".into(),
                 preferred_model: None,
+                builder_agent_id: None,
+                reviewer_agent_id: None,
                 max_revisions: Some(2),
                 max_turns_per_attempt: Some(8),
                 timeout_seconds: Some(60),

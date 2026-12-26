@@ -17,6 +17,8 @@ export function CreateTaskModal() {
     "auto" | "gemini" | "ollama"
   >("auto");
   const [preferredModel, setPreferredModel] = useState("");
+  const [builderAgentId, setBuilderAgentId] = useState("builder");
+  const [reviewerAgentId, setReviewerAgentId] = useState("reviewer");
   const [maxRevisions, setMaxRevisions] = useState(2);
   const [budgetUsd, setBudgetUsd] = useState("1.00");
   const [submitting, setSubmitting] = useState(false);
@@ -69,6 +71,8 @@ export function CreateTaskModal() {
           complexity_hint: complexityHint,
           preferred_provider: preferredProvider,
           preferred_model: preferredModel.trim() || null,
+          builder_agent_id: builderAgentId,
+          reviewer_agent_id: reviewerAgentId,
           max_revisions: maxRevisions,
           budget_usd: budgetUsd ? Number(budgetUsd) : null,
         },
@@ -269,6 +273,50 @@ export function CreateTaskModal() {
               placeholder="Leave blank to use policy model (e.g. qwen2.5-coder:7b or gemini-2.5-pro)"
               className="w-full rounded border border-[#232933] bg-[#0B0D10] px-3 py-1.5 text-xs font-mono text-[#E6EAF0]"
             />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
+                Assigned Implementation Agent (BUILDER)
+              </label>
+              <select
+                aria-label="Assigned Implementation Agent"
+                value={builderAgentId}
+                onChange={(e) => setBuilderAgentId(e.target.value)}
+                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 text-xs text-[#E6EAF0]"
+              >
+                {(state.agents.filter((a) => a.role === "BUILDER").length > 0
+                  ? state.agents.filter((a) => a.role === "BUILDER")
+                  : [{ id: "builder", display_name: "Builder Agent", role: "BUILDER" }]
+                ).map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.display_name} ({a.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
+                Assigned Independent Reviewer / Specialist
+              </label>
+              <select
+                aria-label="Assigned Independent Reviewer"
+                value={reviewerAgentId}
+                onChange={(e) => setReviewerAgentId(e.target.value)}
+                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 text-xs text-[#E6EAF0]"
+              >
+                {(state.agents.filter((a) => a.role !== "BUILDER").length > 0
+                  ? state.agents.filter((a) => a.role !== "BUILDER")
+                  : [{ id: "reviewer", display_name: "Reviewer Agent", role: "REVIEWER" }]
+                ).map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.display_name} [{a.role}]
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {privacyConflict && (
