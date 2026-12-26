@@ -27,6 +27,18 @@ pub async fn init_database(config: &AppConfig) -> Result<SqlitePool, sqlx::Error
 
     sqlx::migrate!("./migrations").run(&pool).await?;
 
+    // Reconcile any orphaned pending approvals belonging to already-terminal tasks
+    sqlx::query(
+        "UPDATE approvals
+         SET status = 'cancelled',
+             decision_note = COALESCE(decision_note, 'Auto-closed because parent task reached terminal state'),
+             decided_at = COALESCE(decided_at, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+         WHERE status = 'pending'
+           AND task_id IN (SELECT id FROM tasks WHERE status IN ('completed', 'failed', 'cancelled'))",
+    )
+    .execute(&pool)
+    .await?;
+
     // Synchronize runtime Ollama base URL & default models from .env on initial boot if still default
     sqlx::query(
         "UPDATE provider_configs

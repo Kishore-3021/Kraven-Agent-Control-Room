@@ -109,6 +109,21 @@ impl ApprovalService {
 
         let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
 
+        if input.action_type == "merge_worktree" {
+            sqlx::query(
+                "UPDATE approvals
+                 SET status = 'cancelled',
+                     decision_note = 'Superseded by newer merge_worktree approval request',
+                     decided_at = ?2
+                 WHERE task_id = ?1 AND action_type = 'merge_worktree' AND status = 'pending'",
+            )
+            .bind(&input.task_id)
+            .bind(&created_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+
         sqlx::query(
             "INSERT INTO approvals (
                 id, task_id, attempt_id, requesting_agent_id, action_type, risk_level,

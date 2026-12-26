@@ -675,6 +675,15 @@ impl TaskService {
         let now = Utc::now().to_rfc3339();
         let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
         sqlx::query(
+            "UPDATE approvals SET status = 'cancelled', decided_at = ?2
+             WHERE task_id = ?1 AND status = 'pending'",
+        )
+        .bind(task_id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+        sqlx::query(
             "UPDATE tasks
              SET status = 'queued',
                  paused_previous_status = NULL,
