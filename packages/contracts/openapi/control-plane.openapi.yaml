@@ -1,0 +1,573 @@
+openapi: 3.1.0
+info:
+  title: Hybrid AI Agent Control Room — Rust Control Plane API
+  version: 1.0.0
+  description: >
+    Authoritative REST and internal callback specification for the Rust Control Plane.
+    Frontend consumes /api/v1/* and /api/v1/ws. Python Agent Runtime reports telemetry
+    and completion payloads to /internal/v1/* authenticated with X-Internal-Token.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Localhost Control Plane
+
+components:
+  securitySchemes:
+    InternalTokenAuth:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, correlation_id]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            correlation_id:
+              type: string
+            details:
+              type: object
+
+    TaskStatus:
+      type: string
+      enum:
+        - queued
+        - preparing_workspace
+        - building
+        - reviewing
+        - revision_requested
+        - awaiting_approval
+        - paused
+        - completed
+        - failed
+        - cancelled
+
+    PrivacyLevel:
+      type: string
+      enum: [public, internal, restricted_local]
+
+    ComplexityHint:
+      type: string
+      enum: [lightweight, standard, complex]
+
+    TaskCreateRequest:
+      type: object
+      required: [title, description, acceptance_criteria, target_workspace_path]
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 200
+        description:
+          type: string
+          minLength: 10
+        acceptance_criteria:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 3
+        target_workspace_path:
+          type: string
+        privacy_level:
+          $ref: "#/components/schemas/PrivacyLevel"
+          default: internal
+        complexity_hint:
+          $ref: "#/components/schemas/ComplexityHint"
+          default: standard
+        preferred_provider:
+          type: string
+          enum: [auto, gemini, ollama]
+          default: auto
+        preferred_model:
+          type: [string, "null"]
+        max_revisions:
+          type: integer
+          minimum: 0
+          maximum: 5
+          default: 2
+        max_turns_per_attempt:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 12
+        timeout_seconds:
+          type: integer
+          minimum: 30
+          maximum: 3600
+          default: 300
+        budget_usd:
+          type: [number, "null"]
+          minimum: 0
+
+    TaskSummary:
+      type: object
+      required:
+        - id
+        - title
+        - status
+        - privacy_level
+        - current_revision
+        - max_revisions
+        - spent_est_usd
+        - correlation_id
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        acceptance_criteria:
+          type: array
+          items:
+            type: string
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        privacy_level:
+          $ref: "#/components/schemas/PrivacyLevel"
+        complexity_hint:
+          $ref: "#/components/schemas/ComplexityHint"
+        target_workspace_path:
+          type: string
+        isolated_worktree_path:
+          type: [string, "null"]
+        git_branch_name:
+          type: [string, "null"]
+        current_revision:
+          type: integer
+        max_revisions:
+          type: integer
+        budget_usd:
+          type: [number, "null"]
+        spent_est_usd:
+          type: number
+        correlation_id:
+          type: string
+        failure_code:
+          type: [string, "null"]
+        failure_message:
+          type: [string, "null"]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: [string, "null"]
+          format: date-time
+
+    AgentSummary:
+      type: object
+      required: [id, role, display_name, status, allowed_tools, updated_at]
+      properties:
+        id:
+          type: string
+        role:
+          type: string
+        display_name:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [idle, executing, waiting_approval, paused, error, offline]
+        current_task_id:
+          type: [string, "null"]
+        current_attempt_id:
+          type: [string, "null"]
+        current_provider:
+          type: [string, "null"]
+        current_model:
+          type: [string, "null"]
+        current_operation:
+          type: [string, "null"]
+        allowed_tools:
+          type: array
+          items:
+            type: string
+        updated_at:
+          type: string
+          format: date-time
+
+    ApprovalDecisionRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [approved, rejected]
+        note:
+          type: string
+          maxLength: 1000
+
+paths:
+  /api/v1/health:
+    get:
+      summary: Liveness and dependency health status
+      responses:
+        "200":
+          description: Current health snapshot
+
+  /api/v1/overview:
+    get:
+      summary: Dashboard overview state and latest event sequence cursor
+      responses:
+        "200":
+          description: Overview metrics, active agents, and recent events
+
+  /api/v1/system/emergency-stop:
+    post:
+      summary: Immediately cancel all running tasks and kill active runtime attempts
+      responses:
+        "200":
+          description: Emergency stop executed
+
+  /api/v1/agents:
+    get:
+      summary: List all registered agents and live operational state
+      responses:
+        "200":
+          description: Registered agents list
+
+  /api/v1/agents/{agent_id}:
+    get:
+      summary: Detailed agent status, history, messages, and tool activity
+      parameters:
+        - in: path
+          name: agent_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Agent detail projection
+        "404":
+          description: Agent not found
+
+  /api/v1/tasks:
+    get:
+      summary: List tasks with optional status and privacy filters
+      parameters:
+        - in: query
+          name: status
+          schema:
+            $ref: "#/components/schemas/TaskStatus"
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: Filtered task list
+    post:
+      summary: Create and enqueue a new software engineering task
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskCreateRequest"
+      responses:
+        "201":
+          description: Task created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskSummary"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /api/v1/tasks/{task_id}:
+    get:
+      summary: Retrieve full task details, attempts, messages, approvals, and artifacts
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Full task record
+
+  /api/v1/tasks/{task_id}/pause:
+    post:
+      summary: Pause task execution
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Task paused
+
+  /api/v1/tasks/{task_id}/resume:
+    post:
+      summary: Resume paused task
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Task resumed
+
+  /api/v1/tasks/{task_id}/cancel:
+    post:
+      summary: Cancel active or queued task immediately
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Task cancelled
+
+  /api/v1/tasks/{task_id}/rollback:
+    post:
+      summary: Discard isolated Git worktree changes and remove task branch
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Worktree rolled back
+
+  /api/v1/tasks/{task_id}/artifacts:
+    get:
+      summary: List generated artifacts for task
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Artifact metadata list
+
+  /api/v1/artifacts/{artifact_id}/content:
+    get:
+      summary: Read artifact content
+      parameters:
+        - in: path
+          name: artifact_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Artifact payload
+
+  /api/v1/events:
+    get:
+      summary: Query chronological observability events
+      parameters:
+        - in: query
+          name: after_seq
+          schema:
+            type: integer
+        - in: query
+          name: task_id
+          schema:
+            type: string
+        - in: query
+          name: agent_id
+          schema:
+            type: string
+        - in: query
+          name: category
+          schema:
+            type: string
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 100
+      responses:
+        "200":
+          description: Ordered EventEnvelope array
+
+  /api/v1/ws:
+    get:
+      summary: WebSocket real-time event stream upgrade with ?after_seq replay
+      parameters:
+        - in: query
+          name: after_seq
+          schema:
+            type: integer
+      responses:
+        "101":
+          description: Switching Protocols to WebSocket
+
+  /api/v1/models/status:
+    get:
+      summary: Provider health, discovered local Ollama models, VRAM residency, and redaction-safe config
+      responses:
+        "200":
+          description: Provider status summary
+
+  /api/v1/models/routing-policy:
+    get:
+      summary: Retrieve active model routing policy
+      responses:
+        "200":
+          description: Active routing policy
+    put:
+      summary: Update active model routing policy
+      responses:
+        "200":
+          description: Updated routing policy
+
+  /api/v1/approvals:
+    get:
+      summary: List approval requests filtered by status
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [pending, approved, rejected, expired, cancelled]
+      responses:
+        "200":
+          description: Approval list
+
+  /api/v1/approvals/{approval_id}/decide:
+    post:
+      summary: Approve or reject a pending consequential operation
+      parameters:
+        - in: path
+          name: approval_id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalDecisionRequest"
+      responses:
+        "200":
+          description: Decision committed and forwarded to runtime
+
+  /api/v1/memory:
+    get:
+      summary: Query shared project memory or private agent memory
+      responses:
+        "200":
+          description: Memory entries
+    post:
+      summary: Create shared project memory entry
+      responses:
+        "201":
+          description: Memory entry created
+
+  /api/v1/memory/{memory_id}:
+    patch:
+      summary: Update or approve memory entry
+      parameters:
+        - in: path
+          name: memory_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Memory updated
+    delete:
+      summary: Permanently delete memory entry
+      parameters:
+        - in: path
+          name: memory_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Memory deleted
+
+  /api/v1/analytics/usage:
+    get:
+      summary: Operational usage, latency, estimated spend, and revision pass-rate metrics
+      responses:
+        "200":
+          description: Aggregated analytics series
+
+  /api/v1/settings:
+    get:
+      summary: Read global system settings
+      responses:
+        "200":
+          description: Settings key-value map
+    patch:
+      summary: Update global system settings
+      responses:
+        "200":
+          description: Updated settings
+
+  /internal/v1/events:
+    post:
+      summary: Receive structured telemetry events from Python Agent Runtime
+      security:
+        - InternalTokenAuth: []
+      responses:
+        "202":
+          description: Events persisted and broadcast
+        "401":
+          description: Invalid X-Internal-Token
+
+  /internal/v1/approvals:
+    post:
+      summary: Register consequential-action approval gate from running attempt
+      security:
+        - InternalTokenAuth: []
+      responses:
+        "201":
+          description: Approval registered
+
+  /internal/v1/executions/{attempt_id}/complete:
+    post:
+      summary: Commit terminal Builder report, Reviewer evaluation, or attempt failure
+      security:
+        - InternalTokenAuth: []
+      parameters:
+        - in: path
+          name: attempt_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Attempt finalized and state machine advanced

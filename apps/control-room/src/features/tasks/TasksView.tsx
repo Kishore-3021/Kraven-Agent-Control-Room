@@ -1,0 +1,428 @@
+import { useEffect, useState } from "react";
+import { DiffViewer } from "../../components/DiffViewer";
+import {
+  StatusBadge,
+  formatBytes,
+  formatRelativeTime,
+} from "../../components/StatusBadge";
+import { apiClient } from "../../services/apiClient";
+import { useControlRoom } from "../../stores/controlRoomStore";
+import type { ReviewerFinding, TaskDetail } from "../../types/api";
+
+export function TasksView() {
+  const { state, dispatch, refreshAll } = useControlRoom();
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [detail, setDetail] = useState<TaskDetail | null>(null);
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(
+    null
+  );
+  const [artifactContent, setArtifactContent] = useState<{
+    name: string;
+    mimeType: string;
+    content: string;
+  } | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const filteredTasks = state.tasks.filter((t) =>
+    statusFilter === "all" ? true : t.status === statusFilter
+  );
+
+  useEffect(() => {
+    if (!state.selectedTaskId) {
+      setDetail(null);
+      return;
+    }
+    let active = true;
+    apiClient
+      .getTaskDetail(state.selectedTaskId)
+      .then((res) => {
+        if (!active) return;
+        setDetail(res);
+        if (res.artifacts.length > 0) {
+          const preferred =
+            res.artifacts.find((a) => a.artifact_type === "git_diff") ||
+            res.artifacts[res.artifacts.length - 1];
+          setSelectedArtifactId((prev) =>
+            res.artifacts.some((a) => a.id === prev) ? prev : preferred.id
+          );
+        } else {
+          setSelectedArtifactId(null);
+          setArtifactContent(null);
+        }
+      })
+      .catch(() => {
+        if (active) setDetail(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [state.selectedTaskId, state.latestEventSeq]);
+
+  useEffect(() => {
+    if (!selectedArtifactId) {
+      setArtifactContent(null);
+      return;
+    }
+    let active = true;
+    apiClient
+      .getArtifactContent(selectedArtifactId)
+      .then((res) => {
+        if (active) {
+          setArtifactContent({
+            name: res.artifact.name,
+            mimeType: res.artifact.mime_type,
+            content: res.content,
+          });
+        }
+      })
+      .catch(() => {
+        if (active) setArtifactContent(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedArtifactId]);
+
+  const runTaskAction = async (
+    fn: (taskId: string) => Promise<unknown>
+  ) => {
+    if (!detail) return;
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      await fn(detail.task.id);
+      await refreshAll();
+      const updated = await apiClient.getTaskDetail(detail.task.id);
+      setDetail(updated);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Operation failed");
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  // Extract latest Reviewer findings if any exist
+  const latestReviewAttempt = detail?.attempts
+    .filter((a) => a.phase === "review" && a.report)
+    .slice(-1)[0];
+  const latestFindings: ReviewerFinding[] =
+    (latestReviewAttempt?.report?.findings as ReviewerFinding[] | undefined) ||
+    [];
+  const criteriaVerifications =
+    (latestReviewAttempt?.report?.criteria_verification as
+      | Array<{ criterion_index: number; verified: boolean; evidence: string }>
+      | undefined) || [];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">
+            Task Orchestration &amp; Artifacts
+          </h1>
+          <p className="text-xs text-[#9BA4B4]">
+            Manage development tasks, inspect isolated worktree diffs, verify acceptance criteria, and control execution
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded border border-[#232933] bg-[#111419] px-2.5 py-1.5 text-xs text-[#E6EAF0]"
+          >
+            <option value="all">All Statuses ({state.tasks.length})</option>
+            <option value="queued">Queued</option>
+            <option value="building">Building</option>
+            <option value="reviewing">Reviewing</option>
+            <option value="awaiting_approval">Awaiting Approval</option>
+            <option value="completed">Completed</option>
+            <option value="failed">Failed</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+          <button
+            type="button"
+            onClick={() =>
+              dispatch({ type: "SET_CREATE_TASK_OPEN", open: true })
+            }
+            className="px-3 py-1.5 rounded bg-[#38BDF8] text-[#0B0D10] font-semibold text-xs hover:bg-[#7DD3FC] cursor-pointer"
+          >
+            + New Task
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Left Task List */}
+        <div className="lg:col-span-4 rounded-md border border-[#232933] bg-[#111419] overflow-hidden">
+          <div className="px-3.5 py-2.5 border-b border-[#232933] text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
+            Tasks ({filteredTasks.length})
+          </div>
+          <div className="max-h-[72vh] overflow-y-auto divide-y divide-[#232933]/70">
+            {filteredTasks.length === 0 ? (
+              <div className="p-5 text-xs text-[#667085]">
+                No tasks match the selected filter.
+              </div>
+            ) : (
+              filteredTasks.map((t) => {
+                const selected = t.id === state.selectedTaskId;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() =>
+                      dispatch({
+                        type: "NAVIGATE",
+                        section: "tasks",
+                        taskId: t.id,
+                      })
+                    }
+                    className={`w-full text-left p-3.5 transition-colors cursor-pointer ${
+                      selected ? "bg-[#1F242D]" : "hover:bg-[#171B22]"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#E6EAF0] line-clamp-2">
+                        {t.title}
+                      </span>
+                      <StatusBadge status={t.status} className="shrink-0" />
+                    </div>
+                    <div className="mt-2 flex items-center justify-between text-[11px] font-mono text-[#667085]">
+                      <span>
+                        rev {t.current_revision}/{t.max_revisions} ·{" "}
+                        {t.privacy_level}
+                      </span>
+                      <span>{formatRelativeTime(t.created_at)}</span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Right Task Detail Inspector */}
+        <div className="lg:col-span-8 space-y-4">
+          {!detail ? (
+            <div className="rounded-md border border-[#232933] bg-[#111419] p-8 text-center text-xs text-[#667085]">
+              Select a task or submit a new task to inspect execution history, Reviewer findings, and generated diffs.
+            </div>
+          ) : (
+            <>
+              <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-base font-semibold">
+                        {detail.task.title}
+                      </h2>
+                      <StatusBadge status={detail.task.status} />
+                      <StatusBadge status={detail.task.privacy_level} />
+                    </div>
+                    <div className="text-[11px] font-mono text-[#667085] mt-1">
+                      id: {detail.task.id} · branch:{" "}
+                      {detail.task.git_branch_name || "pending"} · revision:{" "}
+                      {detail.task.current_revision}/{detail.task.max_revisions}{" "}
+                      · Est. spend: ${detail.task.spent_est_usd.toFixed(4)}
+                    </div>
+                  </div>
+
+                  {/* Lifecycle Controls */}
+                  <div className="flex items-center gap-1.5">
+                    {!["completed", "failed", "cancelled", "paused"].includes(
+                      detail.task.status
+                    ) && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => runTaskAction(apiClient.pauseTask)}
+                        className="px-2.5 py-1 rounded border border-[#2E3644] bg-[#171B22] text-xs hover:border-[#38BDF8] cursor-pointer"
+                      >
+                        Pause
+                      </button>
+                    )}
+                    {detail.task.status === "paused" && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => runTaskAction(apiClient.resumeTask)}
+                        className="px-2.5 py-1 rounded border border-[#10B981]/40 bg-[#10B981]/10 text-[#34D399] text-xs cursor-pointer"
+                      >
+                        Resume
+                      </button>
+                    )}
+                    {!["completed", "failed", "cancelled"].includes(
+                      detail.task.status
+                    ) && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => runTaskAction(apiClient.cancelTask)}
+                        className="px-2.5 py-1 rounded border border-[#EF4444]/40 bg-[#EF4444]/10 text-[#F87171] text-xs cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    {detail.task.isolated_worktree_path &&
+                      !["building", "reviewing"].includes(detail.task.status) && (
+                        <button
+                          type="button"
+                          disabled={actionBusy}
+                          onClick={() => runTaskAction(apiClient.rollbackTask)}
+                          className="px-2.5 py-1 rounded border border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#FBBF24] text-xs cursor-pointer"
+                        >
+                          Rollback Worktree
+                        </button>
+                      )}
+                  </div>
+                </div>
+
+                {actionError && (
+                  <div className="rounded border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#FCA5A5]">
+                    {actionError}
+                  </div>
+                )}
+
+                <p className="text-xs text-[#CBD5E1] whitespace-pre-line">
+                  {detail.task.description}
+                </p>
+
+                {detail.task.failure_message && (
+                  <div className="rounded border border-[#EF4444]/40 bg-[#EF4444]/10 p-3 text-xs text-[#FCA5A5]">
+                    <span className="font-mono font-semibold">
+                      [{detail.task.failure_code || "FAILED"}]
+                    </span>{" "}
+                    {detail.task.failure_message}
+                  </div>
+                )}
+
+                {/* Acceptance Criteria & Verification Matrix */}
+                <div className="pt-2 border-t border-[#232933]">
+                  <div className="text-[11px] font-mono uppercase text-[#667085] mb-1.5">
+                    Acceptance Criteria ({detail.task.acceptance_criteria.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {detail.task.acceptance_criteria.map((crit, idx) => {
+                      const verif = criteriaVerifications.find(
+                        (c) => c.criterion_index === idx
+                      );
+                      return (
+                        <div
+                          key={idx}
+                          className="rounded border border-[#232933] bg-[#171B22] px-3 py-2 text-xs flex items-start justify-between gap-3"
+                        >
+                          <div>
+                            <div className="text-[#E6EAF0]">
+                              <span className="font-mono text-[#667085] mr-2">
+                                #{idx + 1}
+                              </span>
+                              {crit}
+                            </div>
+                            {verif?.evidence && (
+                              <div className="text-[11px] font-mono text-[#9BA4B4] mt-1">
+                                Reviewer evidence: {verif.evidence}
+                              </div>
+                            )}
+                          </div>
+                          {verif && (
+                            <StatusBadge
+                              status={verif.verified ? "pass" : "failed"}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Independent Reviewer Findings */}
+              {latestFindings.length > 0 && (
+                <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-2.5">
+                  <div className="text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
+                    Independent Reviewer Findings ({latestFindings.length})
+                  </div>
+                  {latestFindings.map((f) => (
+                    <div
+                      key={f.id}
+                      className="rounded border border-[#232933] bg-[#171B22] p-3 text-xs space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#E6EAF0]">
+                          <span className="font-mono text-[#9BA4B4] mr-2">
+                            {f.id}
+                          </span>
+                          {f.title}
+                        </span>
+                        <StatusBadge status={f.severity} />
+                      </div>
+                      <p className="text-[#CBD5E1]">{f.description}</p>
+                      <div className="rounded bg-[#0B0D10] border border-[#232933] p-2 font-mono text-[11px] text-[#9BA4B4]">
+                        <div>
+                          Evidence: {f.evidence.file_path}
+                          {f.evidence.line_start
+                            ? `:${f.evidence.line_start}`
+                            : ""}
+                        </div>
+                        <div className="text-[#CBD5E1] mt-0.5">
+                          {f.evidence.snippet_or_output}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] text-[#9BA4B4]">
+                        <div>
+                          <strong className="text-[#E6EAF0]">Fix:</strong>{" "}
+                          {f.recommended_correction}
+                        </div>
+                        <div>
+                          <strong className="text-[#E6EAF0]">Verify:</strong>{" "}
+                          {f.verification_method}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Generated Artifacts & Diff Inspector */}
+              <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
+                    Generated Artifacts &amp; Diffs ({detail.artifacts.length})
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {detail.artifacts.map((art) => (
+                      <button
+                        key={art.id}
+                        type="button"
+                        onClick={() => setSelectedArtifactId(art.id)}
+                        className={`px-2.5 py-1 rounded border text-[11px] font-mono cursor-pointer ${
+                          selectedArtifactId === art.id
+                            ? "border-[#38BDF8] bg-[#1F242D] text-[#E6EAF0]"
+                            : "border-[#232933] bg-[#171B22] text-[#9BA4B4]"
+                        }`}
+                      >
+                        {art.name} ({formatBytes(art.size_bytes)})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {artifactContent ? (
+                  <DiffViewer
+                    title={artifactContent.name}
+                    content={artifactContent.content}
+                    mimeType={artifactContent.mimeType}
+                  />
+                ) : (
+                  <div className="text-xs text-[#667085] py-4">
+                    No artifacts recorded for this task yet.
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://control-room.local/contracts/model-routing.schema.json",
+  "title": "ModelRoutingPolicy",
+  "description": "Configurable privacy-aware routing policy evaluated by the Rust Control Plane.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "default_mode",
+    "enforce_restricted_local_gate",
+    "allow_cloud_to_local_fallback",
+    "allow_local_to_cloud_fallback_for_non_private",
+    "prefer_cross_provider_review",
+    "ollama_max_concurrent_requests",
+    "role_rules"
+  ],
+  "properties": {
+    "default_mode": {
+      "type": "string",
+      "enum": ["hybrid_auto", "cloud_preferred", "local_only"]
+    },
+    "enforce_restricted_local_gate": {
+      "type": "boolean",
+      "const": true,
+      "description": "Immutable safety invariant: restricted_local tasks never transmit to cloud providers."
+    },
+    "allow_cloud_to_local_fallback": {
+      "type": "boolean",
+      "default": true
+    },
+    "allow_local_to_cloud_fallback_for_non_private": {
+      "type": "boolean",
+      "default": false
+    },
+    "prefer_cross_provider_review": {
+      "type": "boolean",
+      "default": true,
+      "description": "When available and permitted by privacy level, assign REVIEWER a distinct provider/model from BUILDER."
+    },
+    "daily_cloud_budget_usd": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "ollama_max_concurrent_requests": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4,
+      "default": 1
+    },
+    "role_rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["BUILDER", "REVIEWER"],
+      "properties": {
+        "BUILDER": { "$ref": "#/$defs/RoleRoutingProfile" },
+        "REVIEWER": { "$ref": "#/$defs/RoleRoutingProfile" }
+      }
+    }
+  },
+  "$defs": {
+    "RoleRoutingProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lightweight", "standard", "complex", "local_restricted"],
+      "properties": {
+        "lightweight": { "$ref": "#/$defs/ModelTarget" },
+        "standard": { "$ref": "#/$defs/ModelTarget" },
+        "complex": { "$ref": "#/$defs/ModelTarget" },
+        "local_restricted": { "$ref": "#/$defs/LocalModelTarget" }
+      }
+    },
+    "ModelTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "model"],
+      "properties": {
+        "provider": { "type": "string", "enum": ["gemini", "ollama"] },
+        "model": { "type": "string", "minLength": 1 }
+      }
+    },
+    "LocalModelTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "model"],
+      "properties": {
+        "provider": { "type": "string", "const": "ollama" },
+        "model": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

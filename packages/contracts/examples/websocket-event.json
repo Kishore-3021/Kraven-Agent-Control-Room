@@ -1,0 +1,23 @@
+{
+  "seq": 142,
+  "event_id": "evt_019401b4-8c10-7a11-b234-998877665544",
+  "timestamp": "2026-12-26T04:05:12.418Z",
+  "event_type": "tool.completed",
+  "category": "tool",
+  "source": "agent_runtime.builder",
+  "correlation_id": "cor_019401a2-3b4c-7d8e-9f01-23456789abcd",
+  "task_id": "tsk_019401a2-3b4c-7000-8000-112233445566",
+  "attempt_id": "att_019401a5-1111-7222-8333-445566778899",
+  "agent_id": "builder",
+  "severity": "info",
+  "summary": "Executed cargo test in isolated worktree (5 passed, 0 failed in 0.84s)",
+  "replayed": false,
+  "payload": {
+    "tool_execution_id": "tlx_019401b4-0001-7000-8000-abcdef012345",
+    "tool_name": "run_tests",
+    "exit_code": 0,
+    "duration_ms": 840,
+    "passed": 5,
+    "failed": 0
+  }
+}

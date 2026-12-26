@@ -1,0 +1,24 @@
+# Optional reference Docker Compose manifest for containerized Linux/CI hosts.
+# Primary supported runtime on the target Windows workstation is native execution
+# (Rust binary + Python uv virtualenv + Vite/Node + local Windows Ollama GPU daemon).
+services:
+  control-plane:
+    build:
+      context: ../..
+      dockerfile: infra/docker/control-plane.Dockerfile
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file:
+      - ../../.env
+    volumes:
+      - ../../data:/app/data
+
+  agent-runtime:
+    build:
+      context: ../../services/agent-runtime
+    ports:
+      - "127.0.0.1:8090:8090"
+    env_file:
+      - ../../.env
+    volumes:
+      - ../../data:/app/data

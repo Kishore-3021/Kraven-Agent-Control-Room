@@ -1,0 +1,164 @@
+openapi: 3.1.0
+info:
+  title: Hybrid AI Agent Control Room — Python Agent Runtime Internal API
+  version: 1.0.0
+  description: >
+    Loopback-bound internal execution service consumed exclusively by the Rust Control Plane.
+    All endpoints require X-Internal-Token authentication.
+servers:
+  - url: http://127.0.0.1:8090
+    description: Localhost Agent Runtime
+
+security:
+  - InternalTokenAuth: []
+
+components:
+  securitySchemes:
+    InternalTokenAuth:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+
+  schemas:
+    RuntimeHealthResponse:
+      type: object
+      required: [status, active_attempts, python_version, win32_job_objects_supported]
+      properties:
+        status:
+          type: string
+          enum: [healthy, degraded]
+        active_attempts:
+          type: integer
+        python_version:
+          type: string
+        win32_job_objects_supported:
+          type: boolean
+
+    ProviderHealthSnapshot:
+      type: object
+      required: [gemini, ollama]
+      properties:
+        gemini:
+          type: object
+          required: [status, configured]
+          properties:
+            status:
+              type: string
+              enum: [healthy, degraded, unconfigured, offline]
+            configured:
+              type: boolean
+            default_model:
+              type: string
+            detail:
+              type: [string, "null"]
+        ollama:
+          type: object
+          required: [status, base_url, available_models, loaded_models]
+          properties:
+            status:
+              type: string
+              enum: [healthy, degraded, offline]
+            base_url:
+              type: string
+            available_models:
+              type: array
+              items:
+                type: object
+                required: [name, size_bytes]
+                properties:
+                  name:
+                    type: string
+                  size_bytes:
+                    type: integer
+                  parameter_size:
+                    type: [string, "null"]
+                  quantization_level:
+                    type: [string, "null"]
+            loaded_models:
+              type: array
+              items:
+                type: object
+                required: [name, size_vram_bytes]
+                properties:
+                  name:
+                    type: string
+                  size_vram_bytes:
+                    type: integer
+
+paths:
+  /internal/v1/health:
+    get:
+      summary: Runtime liveness and containment capability probe
+      responses:
+        "200":
+          description: Runtime health status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeHealthResponse"
+
+  /internal/v1/providers/health:
+    get:
+      summary: Probe Gemini configuration and local Ollama daemon (/api/tags and /api/ps)
+      responses:
+        "200":
+          description: Provider health and discovered local models
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderHealthSnapshot"
+
+  /internal/v1/executions:
+    post:
+      summary: Asynchronously dispatch a bounded BUILDER or REVIEWER attempt
+      description: Payload conforms to AttemptExecutionRequest in task-execution.schema.json
+      responses:
+        "202":
+          description: Attempt accepted for execution
+        "401":
+          description: Missing or invalid X-Internal-Token
+        "409":
+          description: Duplicate attempt_id already active
+
+  /internal/v1/executions/{attempt_id}/cancel:
+    post:
+      summary: Immediately cancel running attempt and terminate Win32 Job Objects
+      parameters:
+        - in: path
+          name: attempt_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Attempt cancellation triggered
+
+  /internal/v1/executions/{attempt_id}/approval-decision:
+    post:
+      summary: Resume a gated attempt with operator approval or rejection decision
+      parameters:
+        - in: path
+          name: attempt_id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approval_id, decision, action_sha256]
+              properties:
+                approval_id:
+                  type: string
+                decision:
+                  type: string
+                  enum: [approved, rejected]
+                action_sha256:
+                  type: string
+                note:
+                  type: [string, "null"]
+      responses:
+        "200":
+          description: Decision delivered to waiting attempt coroutine

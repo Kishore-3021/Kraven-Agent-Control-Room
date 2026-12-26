@@ -1,0 +1,40 @@
+[package]
+name = "control-plane"
+version = "0.1.0"
+edition = "2021"
+description = "Authoritative Rust Control Plane for the Hybrid AI Agent Control Room"
+
+[lib]
+name = "control_plane"
+path = "src/lib.rs"
+
+[[bin]]
+name = "control-plane"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws", "macros"] }
+tokio = { version = "1.42", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate", "chrono"] }
+uuid = { version = "1.11", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+dotenvy = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+sha2 = "0.10"
+hex = "0.4"
+subtle = "2.6"
+sysinfo = "0.33"
+futures-util = "0.3"
+
+[dev-dependencies]
+tempfile = "3.14"
+tokio-tungstenite = "0.26"
+http-body-util = "0.1"

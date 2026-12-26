@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://control-room.local/contracts/event-envelope.schema.json",
+  "title": "EventEnvelope",
+  "description": "Canonical observability event persisted in SQLite and streamed over WebSocket.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "seq",
+    "event_id",
+    "timestamp",
+    "event_type",
+    "category",
+    "source",
+    "correlation_id",
+    "severity",
+    "summary",
+    "payload"
+  ],
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Strictly monotonic SQLite sequence cursor used for gapless WebSocket replay."
+    },
+    "event_id": {
+      "type": "string",
+      "minLength": 8
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "task.created",
+        "task.state_changed",
+        "task.paused",
+        "task.resumed",
+        "task.revision_scheduled",
+        "task.completed",
+        "task.failed",
+        "task.cancelled",
+        "task.timed_out",
+        "task.rolled_back",
+        "agent.activated",
+        "agent.operation_updated",
+        "agent.idle",
+        "agent.waiting_approval",
+        "agent.error",
+        "model.routed",
+        "model.requested",
+        "model.completed",
+        "model.fallback_triggered",
+        "model.failed",
+        "tool.called",
+        "tool.completed",
+        "tool.blocked",
+        "tool.timed_out",
+        "agent.message_sent",
+        "artifact.created",
+        "test.executed",
+        "approval.requested",
+        "approval.decided",
+        "approval.expired",
+        "memory.created",
+        "memory.updated",
+        "memory.deleted",
+        "system.health_updated",
+        "system.emergency_stop",
+        "security.policy_blocked"
+      ]
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "task",
+        "agent",
+        "model",
+        "tool",
+        "message",
+        "artifact",
+        "test",
+        "approval",
+        "memory",
+        "system"
+      ]
+    },
+    "source": {
+      "type": "string",
+      "minLength": 3
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 8
+    },
+    "task_id": {
+      "type": ["string", "null"]
+    },
+    "attempt_id": {
+      "type": ["string", "null"]
+    },
+    "agent_id": {
+      "type": ["string", "null"]
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["debug", "info", "warn", "error"]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400,
+      "description": "Concise operator-facing decision or event summary (never hidden chain-of-thought)."
+    },
+    "replayed": {
+      "type": "boolean",
+      "default": false
+    },
+    "payload": {
+      "type": "object"
+    }
+  }
+}

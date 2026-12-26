@@ -1,0 +1,18 @@
+{
+  "title": "Add sliding-window rate limiter utility with unit tests",
+  "description": "Implement a deterministic token-bucket or sliding-window rate limiter module supporting configurable burst capacity and injectable clock source for testing.",
+  "acceptance_criteria": [
+    "Requests within configured window quota return allowed=true with remaining tokens.",
+    "Requests exceeding quota return allowed=false with exact retry_after_ms.",
+    "Unit tests verify boundary window rollover without sleeping using an injected clock."
+  ],
+  "target_workspace_path": "x:\\Multi agents",
+  "privacy_level": "internal",
+  "complexity_hint": "standard",
+  "preferred_provider": "auto",
+  "preferred_model": null,
+  "max_revisions": 2,
+  "max_turns_per_attempt": 12,
+  "timeout_seconds": 300,
+  "budget_usd": 0.50
+}

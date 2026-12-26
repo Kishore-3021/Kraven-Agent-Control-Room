@@ -1,0 +1,52 @@
+# Environment & Secrets (NEVER COMMIT .env)
+.env
+.env.*
+!.env.example
+
+# Local Runtime Data, SQLite Databases & Agent Workspaces
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Rust / Cargo
+/services/control-plane/target/
+**/target/
+
+# Python / uv / pytest
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Node / Frontend / Vite
+node_modules/
+/apps/control-room/dist/
+dist/
+dist-ssr/
+*.local
+coverage/
+
+# Logs & Diagnostics
+logs/
+*.log
+npm-debug.log*
+
+# OS & Editor Artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/

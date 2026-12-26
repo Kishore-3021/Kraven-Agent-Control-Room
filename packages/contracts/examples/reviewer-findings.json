@@ -1,0 +1,41 @@
+{
+  "attempt_id": "att_019401b9-4444-7555-8666-778899001122",
+  "task_id": "tsk_019401a2-3b4c-7000-8000-112233445566",
+  "verdict": "changes_requested",
+  "summary": "Core sliding-window logic and clock injection pass 5 unit tests, but unbounded key map growth creates an OOM vector under spoofed client keys.",
+  "findings": [
+    {
+      "id": "FND-001",
+      "severity": "major",
+      "category": "security",
+      "title": "Unbounded HashMap key retention allows memory exhaustion",
+      "description": "Expired window buckets are only pruned when the exact same key is queried again; distinct one-off keys remain in memory forever.",
+      "evidence": {
+        "file_path": "src/security/rate_limiter.rs",
+        "line_start": 42,
+        "line_end": 55,
+        "snippet_or_output": "let bucket = self.buckets.entry(key.to_string()).or_insert_with(...);"
+      },
+      "impact": "High-cardinality key traffic grows heap usage monotonically on the 16 GB host.",
+      "recommended_correction": "Enforce a `max_tracked_keys` capacity with expired-entry sweep (or LRU eviction) before inserting new keys, plus a regression unit test.",
+      "verification_method": "Run `cargo test security::rate_limiter` including a test inserting `max_tracked_keys + 100` expired keys and asserting bounded map length."
+    }
+  ],
+  "criteria_verification": [
+    {
+      "criterion_index": 0,
+      "verified": true,
+      "evidence": "Confirmed via `cargo test` exit code 0 and inspection of `check_and_record`."
+    },
+    {
+      "criterion_index": 1,
+      "verified": true,
+      "evidence": "`retry_after_ms` calculation matches oldest timestamp + window_ms - now_ms."
+    },
+    {
+      "criterion_index": 2,
+      "verified": true,
+      "evidence": "`ManualClock` trait avoids wall-clock sleep in all 5 tests."
+    }
+  ]
+}
