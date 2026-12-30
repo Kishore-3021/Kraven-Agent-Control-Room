@@ -19,6 +19,7 @@
 | **Phase 10** | Persistent Memory & Artifact Management | **COMPLETED** | 2026-12-26 | Added `file_snapshot` and `test_report` artifact persistence alongside `git_diff`/reports, SHA-256 retrieval, candidate lesson gating, and TTL memory purge. |
 | **Phase 11** | Observability, Approvals & Security Hardening | **COMPLETED** | 2026-12-26 | Verified human-in-the-loop approval gates, Recharts operational analytics, and live multi-process E2E resilience test suite (`tests/e2e/test_full_platform_e2e.py`). |
 | **Phase 12** | Performance Optimization & Controlled Self-Improvement | **COMPLETED** | 2026-12-26 | Implemented read-only `WorkflowEvaluationHarness` (`app/evaluations/harness.py`), frontend Rollup vendor chunk splitting, and unified 4-stage `check.ps1` verification. |
+| **UI/UX Transformation** | KRAVEN Design System & Execution Inspector | **IN PROGRESS** | 2026-12-30 | Implemented KRAVEN charcoal (`#09090B`) + restrained violet (`#7C3AED`/`#8B5CF6`) design system, shared UI primitives (`src/components/ui/`), responsive sticky/drawer `AppShell`, non-truncating 5-stage `TaskPipelineStepper`, chronological `ExecutionInspector`, refined Recharts analytics, and 5/5 passing Vitest + full monorepo `check.ps1` gates. Pending live browser verification once active window is opened. |
 
 ---
 

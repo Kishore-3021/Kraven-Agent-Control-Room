@@ -1,3 +1,4 @@
+import { motion } from "framer-motion";
 import { AgentsView } from "./features/agents/AgentsView";
 import { AnalyticsView } from "./features/analytics/AnalyticsView";
 import { ApprovalsView } from "./features/approvals/ApprovalsView";
@@ -16,28 +17,42 @@ import {
 function ActiveSectionRouter() {
   const { state } = useControlRoom();
 
-  switch (state.activeSection) {
-    case "overview":
-      return <OverviewView />;
-    case "agents":
-      return <AgentsView />;
-    case "tasks":
-      return <TasksView />;
-    case "activity":
-      return <ActivityPage />;
-    case "models":
-      return <ModelsView />;
-    case "memory":
-      return <MemoryView />;
-    case "analytics":
-      return <AnalyticsView />;
-    case "approvals":
-      return <ApprovalsView />;
-    case "settings":
-      return <SettingsView />;
-    default:
-      return <OverviewView />;
-  }
+  const renderSection = () => {
+    switch (state.activeSection) {
+      case "overview":
+        return <OverviewView />;
+      case "agents":
+        return <AgentsView />;
+      case "tasks":
+        return <TasksView />;
+      case "activity":
+        return <ActivityPage />;
+      case "models":
+        return <ModelsView />;
+      case "memory":
+        return <MemoryView />;
+      case "analytics":
+        return <AnalyticsView />;
+      case "approvals":
+        return <ApprovalsView />;
+      case "settings":
+        return <SettingsView />;
+      default:
+        return <OverviewView />;
+    }
+  };
+
+  return (
+    <motion.div
+      key={state.activeSection}
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.14, ease: "easeOut" }}
+      className="min-w-0"
+    >
+      {renderSection()}
+    </motion.div>
+  );
 }
 
 export function ControlRoomWorkspace() {

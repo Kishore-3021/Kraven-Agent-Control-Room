@@ -1,4 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { AlertTriangleIcon, CloseIcon, ShieldLockIcon } from "./ui/Icons";
+import { Button, Input, Select, Textarea } from "./ui/Primitives";
 import { apiClient } from "../services/apiClient";
 import { useControlRoom } from "../stores/controlRoomStore";
 import type { ComplexityHint, PrivacyLevel } from "../types/api";
@@ -12,7 +14,8 @@ export function CreateTaskModal() {
   );
   const [workspacePath, setWorkspacePath] = useState("");
   const [privacyLevel, setPrivacyLevel] = useState<PrivacyLevel>("internal");
-  const [complexityHint, setComplexityHint] = useState<ComplexityHint>("standard");
+  const [complexityHint, setComplexityHint] =
+    useState<ComplexityHint>("standard");
   const [preferredProvider, setPreferredProvider] = useState<
     "auto" | "gemini" | "ollama"
   >("auto");
@@ -40,6 +43,16 @@ export function CreateTaskModal() {
   const effectiveWorkspace = workspacePath.trim() || state.defaultWorkspacePath;
   const privacyConflict =
     privacyLevel === "restricted_local" && preferredProvider === "gemini";
+
+  const builderCandidates =
+    state.agents.filter((a) => a.role === "BUILDER").length > 0
+      ? state.agents.filter((a) => a.role === "BUILDER")
+      : [{ id: "builder", display_name: "Builder Agent", role: "BUILDER" }];
+
+  const reviewerCandidates =
+    state.agents.filter((a) => a.role !== "BUILDER").length > 0
+      ? state.agents.filter((a) => a.role !== "BUILDER")
+      : [{ id: "reviewer", display_name: "Reviewer Agent", role: "REVIEWER" }];
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -103,254 +116,272 @@ export function CreateTaskModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-[2px] p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Assign New Engineering Task"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          dispatch({ type: "SET_CREATE_TASK_OPEN", open: false });
+        }
+      }}
     >
-      <div className="w-full max-w-2xl rounded-lg border border-[#2E3644] bg-[#111419] shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#232933] bg-[#141820]">
+      <div className="w-full max-w-2xl rounded-xl border border-[#2F3342] bg-[#0E0F13] shadow-2xl overflow-hidden">
+        {/* Modal Header */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#222530] bg-[#14161D]">
           <div>
-            <h2 className="text-sm font-semibold text-[#E6EAF0]">
+            <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#A78BFA]">
+              Isolated Worktree Dispatch
+            </div>
+            <h2 className="text-sm font-semibold text-[#F3F4F6] mt-0.5">
               Assign Engineering Task
             </h2>
-            <p className="text-xs text-[#9BA4B4]">
-              Dispatches bounded BUILDER &rarr; REVIEWER workflow inside an isolated Git worktree
-            </p>
           </div>
           <button
             type="button"
             onClick={() => dispatch({ type: "SET_CREATE_TASK_OPEN", open: false })}
-            className="text-xs font-mono text-[#9BA4B4] hover:text-[#E6EAF0] px-2 py-1 rounded border border-[#232933]"
+            className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#9CA3AF] hover:text-[#F3F4F6] px-2 py-1 rounded-md border border-[#2F3342] bg-[#0E0F13] cursor-pointer"
           >
-            ESC
+            <span>ESC</span>
+            <CloseIcon className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+        <form
+          onSubmit={handleSubmit}
+          className="p-5 space-y-4 max-h-[82vh] overflow-y-auto"
+        >
           {error && (
-            <div className="rounded border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#FCA5A5]">
-              {error}
+            <div className="rounded-md border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#FCA5A5] flex items-center gap-2">
+              <AlertTriangleIcon className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
-              Task Title
-            </label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Implement token-bucket rate limiter module with unit tests"
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-3 py-2 text-sm text-[#E6EAF0] focus:border-[#38BDF8] focus:outline-none"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
-              Requirements &amp; Technical Context
-            </label>
-            <textarea
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Describe exact requirements, files or modules involved, and constraints..."
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-3 py-2 text-sm text-[#E6EAF0] focus:border-[#38BDF8] focus:outline-none"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
-              Explicit Acceptance Criteria (one verifiable criterion per line)
-            </label>
-            <textarea
-              rows={3}
-              value={criteriaLines}
-              onChange={(e) => setCriteriaLines(e.target.value)}
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-3 py-2 text-xs font-mono text-[#E6EAF0] focus:border-[#38BDF8] focus:outline-none"
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {/* Task Definition */}
+          <div className="space-y-3">
             <div>
-              <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
-                Target Workspace Path
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
+                Task Title
               </label>
-              <input
+              <Input
                 type="text"
-                value={workspacePath}
-                onChange={(e) => setWorkspacePath(e.target.value)}
-                placeholder={state.defaultWorkspacePath || "x:\\Multi agents"}
-                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-3 py-1.5 text-xs font-mono text-[#E6EAF0] focus:border-[#38BDF8] focus:outline-none"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g., Implement token-bucket rate limiter module with unit tests"
+                required
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
+                Requirements &amp; Technical Context
+              </label>
+              <Textarea
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Describe exact requirements, target modules, edge cases, and architectural constraints..."
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
+                Explicit Acceptance Criteria{" "}
+                <span className="text-[#6B7280] font-normal">
+                  (one verifiable criterion per line)
+                </span>
+              </label>
+              <Textarea
+                rows={2}
+                value={criteriaLines}
+                onChange={(e) => setCriteriaLines(e.target.value)}
+                className="font-mono text-[11px]"
+                required
+              />
+            </div>
+          </div>
+
+          {/* Workspace & Privacy Classification */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1 border-t border-[#222530]">
+            <div>
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
+                Target Workspace Path
+              </label>
+              <Input
+                type="text"
+                value={workspacePath}
+                onChange={(e) => setWorkspacePath(e.target.value)}
+                placeholder={state.defaultWorkspacePath || "x:\\Multi agents"}
+                className="font-mono"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
                 Privacy Classification
               </label>
-              <select
+              <Select
+                aria-label="Privacy Classification"
                 value={privacyLevel}
-                onChange={(e) => setPrivacyLevel(e.target.value as PrivacyLevel)}
-                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-3 py-1.5 text-xs text-[#E6EAF0] focus:border-[#38BDF8] focus:outline-none"
+                onChange={(e) =>
+                  setPrivacyLevel(e.target.value as PrivacyLevel)
+                }
               >
                 <option value="internal">Internal (Hybrid Policy)</option>
                 <option value="public">Public (Cloud + Local Eligible)</option>
                 <option value="restricted_local">
-                  Restricted Local (Hard Pin to Ollama; Cloud Blocked)
+                  Restricted Local (Pinned to Ollama · Cloud Blocked)
                 </option>
-              </select>
+              </Select>
             </div>
           </div>
 
+          {/* Routing & Execution Bounds */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
                 Complexity
               </label>
-              <select
+              <Select
+                aria-label="Complexity"
                 value={complexityHint}
                 onChange={(e) =>
                   setComplexityHint(e.target.value as ComplexityHint)
                 }
-                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 text-xs text-[#E6EAF0]"
               >
                 <option value="lightweight">Lightweight</option>
                 <option value="standard">Standard</option>
                 <option value="complex">Complex</option>
-              </select>
+              </Select>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
                 Provider Override
               </label>
-              <select
+              <Select
+                aria-label="Provider Override"
                 value={preferredProvider}
                 onChange={(e) =>
                   setPreferredProvider(
                     e.target.value as "auto" | "gemini" | "ollama"
                   )
                 }
-                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 text-xs text-[#E6EAF0]"
               >
                 <option value="auto">Policy Auto</option>
                 <option value="ollama">Local Ollama</option>
                 <option value="gemini">Cloud Gemini</option>
-              </select>
+              </Select>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
-                Max Revisions (0-5)
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
+                Max Revisions (0–5)
               </label>
-              <input
+              <Input
                 type="number"
                 min={0}
                 max={5}
                 value={maxRevisions}
                 onChange={(e) => setMaxRevisions(Number(e.target.value))}
-                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 text-xs font-mono text-[#E6EAF0]"
+                className="font-mono tabular-nums"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
                 Est. Budget (USD)
               </label>
-              <input
+              <Input
                 type="number"
                 step="0.10"
                 min="0"
                 value={budgetUsd}
                 onChange={(e) => setBudgetUsd(e.target.value)}
-                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 text-xs font-mono text-[#E6EAF0]"
+                className="font-mono tabular-nums"
               />
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
-              Optional Model Name Override
-            </label>
-            <input
-              type="text"
-              value={preferredModel}
-              onChange={(e) => setPreferredModel(e.target.value)}
-              placeholder="Leave blank to use policy model (e.g. qwen2.5-coder:7b or gemini-2.5-pro)"
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-3 py-1.5 text-xs font-mono text-[#E6EAF0]"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
-                Assigned Implementation Agent (BUILDER)
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
+                Implementation Agent
               </label>
-              <select
+              <Select
                 aria-label="Assigned Implementation Agent"
                 value={builderAgentId}
                 onChange={(e) => setBuilderAgentId(e.target.value)}
-                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 text-xs text-[#E6EAF0]"
               >
-                {(state.agents.filter((a) => a.role === "BUILDER").length > 0
-                  ? state.agents.filter((a) => a.role === "BUILDER")
-                  : [{ id: "builder", display_name: "Builder Agent", role: "BUILDER" }]
-                ).map((a) => (
+                {builderCandidates.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.display_name} ({a.id})
+                    {a.display_name} (@{a.id} · {a.role})
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#9BA4B4] mb-1">
-                Assigned Independent Reviewer / Specialist
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
+                Independent Verifier
               </label>
-              <select
+              <Select
                 aria-label="Assigned Independent Reviewer"
                 value={reviewerAgentId}
                 onChange={(e) => setReviewerAgentId(e.target.value)}
-                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 text-xs text-[#E6EAF0]"
               >
-                {(state.agents.filter((a) => a.role !== "BUILDER").length > 0
-                  ? state.agents.filter((a) => a.role !== "BUILDER")
-                  : [{ id: "reviewer", display_name: "Reviewer Agent", role: "REVIEWER" }]
-                ).map((a) => (
+                {reviewerCandidates.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.display_name} [{a.role}]
+                    {a.display_name} (@{a.id} · {a.role})
                   </option>
                 ))}
-              </select>
+              </Select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
+                Model Override (Optional)
+              </label>
+              <Input
+                type="text"
+                value={preferredModel}
+                onChange={(e) => setPreferredModel(e.target.value)}
+                placeholder="e.g. qwen2.5-coder:7b"
+                className="font-mono"
+              />
             </div>
           </div>
 
           {privacyConflict && (
-            <div className="rounded border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-3 py-2 text-xs text-[#FCD34D]">
-              Privacy Gate Alert: Tasks marked <code>restricted_local</code> cannot route to Cloud Gemini. Switch provider to Auto/Ollama or change privacy level.
+            <div className="rounded-md border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-3.5 py-2.5 text-xs text-[#FCD34D] flex items-start gap-2.5">
+              <ShieldLockIcon className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <strong>Privacy Gate Alert:</strong> Tasks classified as{" "}
+                <code className="font-mono">restricted_local</code> cannot route
+                to Cloud Gemini. Switch provider to Policy Auto / Local Ollama
+                or change privacy classification.
+              </div>
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-[#232933]">
-            <button
-              type="button"
-              onClick={() => dispatch({ type: "SET_CREATE_TASK_OPEN", open: false })}
-              className="px-3.5 py-1.5 rounded border border-[#2E3644] text-xs text-[#9BA4B4] hover:text-[#E6EAF0]"
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#222530]">
+            <Button
+              variant="secondary"
+              onClick={() =>
+                dispatch({ type: "SET_CREATE_TASK_OPEN", open: false })
+              }
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
+              variant="primary"
               disabled={submitting || privacyConflict}
-              className="px-4 py-1.5 rounded bg-[#38BDF8] text-[#0B0D10] font-semibold text-xs hover:bg-[#7DD3FC] disabled:opacity-40 cursor-pointer"
             >
-              {submitting ? "Submitting..." : "Submit Task"}
-            </button>
+              {submitting ? "Dispatching..." : "Submit Task"}
+            </Button>
           </div>
         </form>
       </div>

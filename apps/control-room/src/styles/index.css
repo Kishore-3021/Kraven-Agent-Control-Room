@@ -1,51 +1,78 @@
 @import "tailwindcss";
 
 :root {
-  --bg-canvas: #0B0D10;
-  --bg-surface-1: #111419;
-  --bg-surface-2: #171B22;
-  --bg-surface-3: #1F242D;
-  --border-subtle: #232933;
-  --border-strong: #2E3644;
-  --text-primary: #E6EAF0;
-  --text-secondary: #9BA4B4;
-  --text-muted: #667085;
-  --accent-cyan: #38BDF8;
-  --accent-emerald: #10B981;
-  --accent-amber: #F59E0B;
-  --accent-crimson: #EF4444;
-  --accent-violet: #A78BFA;
+  /* KRAVEN Deep Charcoal & Obsidian Elevation System */
+  --kr-canvas: #09090B;
+  --kr-surface-1: #0E0F13;
+  --kr-surface-2: #14161D;
+  --kr-surface-3: #1B1E27;
+  --kr-surface-code: #0B0C0F;
+
+  /* Structural Hairlines & Elevation Borders */
+  --kr-border-subtle: #222530;
+  --kr-border-strong: #2F3342;
+  --kr-border-violet: rgba(139, 92, 246, 0.48);
+
+  /* High-Contrast Editorial & Telemetry Text */
+  --kr-text-primary: #F3F4F6;
+  --kr-text-secondary: #9CA3AF;
+  --kr-text-muted: #6B7280;
+
+  /* Restrained Violet Accent Hierarchy */
+  --kr-violet-600: #7C3AED;
+  --kr-violet-500: #8B5CF6;
+  --kr-violet-400: #A78BFA;
+  --kr-violet-300: #C4B5FD;
+  --kr-violet-soft: rgba(139, 92, 246, 0.14);
+
+  /* Operational Semantic Status Palette */
+  --kr-emerald: #10B981;
+  --kr-amber: #F59E0B;
+  --kr-crimson: #EF4444;
+
   color-scheme: dark;
 }
 
+html,
 body {
-  background-color: var(--bg-canvas);
-  color: var(--text-primary);
+  background-color: var(--kr-canvas);
+  color: var(--kr-text-primary);
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  overflow-x: hidden;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-code, pre, .font-mono {
-  font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+code,
+pre,
+.font-mono {
+  font-family: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
+/* Restrained Focus Ring */
+:focus-visible {
+  outline: 2px solid rgba(139, 92, 246, 0.65);
+  outline-offset: 1px;
+}
+
+/* Precision Dark Scrollbars */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0B0D10;
+  background: #09090B;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #232933;
-  border-radius: 4px;
+  background: #222530;
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #333C4A;
+  background: #34394B;
 }

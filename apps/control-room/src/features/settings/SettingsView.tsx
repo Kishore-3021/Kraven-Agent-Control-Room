@@ -1,4 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { ShieldLockIcon } from "../../components/ui/Icons";
+import {
+  Button,
+  Input,
+  PageHeader,
+  Surface,
+  SurfaceHeader,
+  SwitchToggle,
+  normalizeWindowsPath,
+} from "../../components/ui/Primitives";
 import { apiClient } from "../../services/apiClient";
 
 export function SettingsView() {
@@ -52,135 +62,189 @@ export function SettingsView() {
   };
 
   return (
-    <div className="space-y-5 max-w-3xl">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">
-            Platform Settings &amp; Safety Guardrails
-          </h1>
-          <p className="text-xs text-[#9BA4B4]">
-            Global revision caps, turn budgets, timeouts, and Windows workspace containment directories
-          </p>
-        </div>
-        {savedNotice && (
-          <span className="text-xs font-mono text-[#34D399] bg-[#10B981]/10 border border-[#10B981]/30 px-3 py-1 rounded">
-            {savedNotice}
-          </span>
-        )}
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="09 · Platform Configuration"
+        title="System Settings & Safety Guardrails"
+        subtitle="Configure bounded collaboration ceilings, execution timeouts, merge authorization policy, and inspect Windows containment paths."
+        actions={
+          savedNotice && (
+            <span className="text-xs font-mono text-[#34D399] bg-[#10B981]/10 border border-[#10B981]/30 px-3 py-1.5 rounded-md">
+              {savedNotice}
+            </span>
+          )
+        }
+      />
 
-      <form
-        onSubmit={handleSave}
-        className="rounded-md border border-[#232933] bg-[#111419] p-5 space-y-4 text-xs"
-      >
-        <h2 className="font-mono uppercase tracking-wider text-[#9BA4B4]">
-          Bounded Execution Limits
-        </h2>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-[#9BA4B4] mb-1">
-              Default Max Revision Cycles (0–5)
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={5}
-              value={maxRevisions}
-              onChange={(e) => setMaxRevisions(Number(e.target.value))}
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-3 py-1.5 font-mono"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[#9BA4B4] mb-1">
-              Default Max Agent Turns per Attempt (1–30)
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={30}
-              value={maxTurns}
-              onChange={(e) => setMaxTurns(Number(e.target.value))}
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-3 py-1.5 font-mono"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[#9BA4B4] mb-1">
-              Attempt Timeout (seconds)
-            </label>
-            <input
-              type="number"
-              min={30}
-              max={3600}
-              value={timeoutSec}
-              onChange={(e) => setTimeoutSec(Number(e.target.value))}
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-3 py-1.5 font-mono"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[#9BA4B4] mb-1">
-              Default Task Cloud Budget (USD)
-            </label>
-            <input
-              type="number"
-              step="0.10"
-              min={0}
-              value={budgetUsd}
-              onChange={(e) => setBudgetUsd(Number(e.target.value))}
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-3 py-1.5 font-mono"
-            />
-          </div>
-        </div>
-
-        <label className="flex items-start gap-2.5 pt-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={requireMergeApproval}
-            onChange={(e) => setRequireMergeApproval(e.target.checked)}
-            className="mt-0.5"
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        {/* Group 1: Bounded Execution & Governance */}
+        <Surface className="xl:col-span-7 overflow-hidden">
+          <SurfaceHeader
+            title="Bounded Collaboration & Budget Limits"
+            subtitle="Default task orchestration ceilings enforced by the Rust Control Plane"
           />
-          <div>
-            <div className="font-medium text-[#E6EAF0]">
-              Require Human Approval Before Applying Isolated Worktree Changes
-            </div>
-            <div className="text-[#9BA4B4]">
-              When enabled, even after REVIEWER verifies PASS, changes remain isolated in the task worktree until approved in the Approval Center.
-            </div>
-          </div>
-        </label>
 
-        <div className="pt-2 flex justify-end">
-          <button
-            type="submit"
-            className="px-4 py-1.5 rounded bg-[#38BDF8] text-[#0B0D10] font-semibold cursor-pointer"
-          >
-            Save Guardrails
-          </button>
-        </div>
-      </form>
+          <form onSubmit={handleSave} className="p-5 space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[#D1D5DB] font-medium mb-1">
+                  Default Max Revision Cycles (0–5)
+                </label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={5}
+                  value={maxRevisions}
+                  onChange={(e) => setMaxRevisions(Number(e.target.value))}
+                  className="font-mono tabular-nums"
+                />
+                <p className="text-[11px] text-[#6B7280] mt-1">
+                  Hard cap on BUILDER &harr; REVIEWER feedback iterations
+                </p>
+              </div>
 
-      {paths && (
-        <div className="rounded-md border border-[#232933] bg-[#111419] p-5 space-y-2 text-xs font-mono">
-          <div className="uppercase tracking-wider text-[#9BA4B4] mb-2">
-            Server Containment Directories (Read-Only)
-          </div>
-          <div className="text-[#9BA4B4]">
-            Repository Root:{" "}
-            <span className="text-[#E6EAF0]">{paths.repo_root}</span>
-          </div>
-          <div className="text-[#9BA4B4]">
-            Isolated Worktrees:{" "}
-            <span className="text-[#E6EAF0]">{paths.workspaces_dir}</span>
-          </div>
-          <div className="text-[#9BA4B4]">
-            Immutable Artifacts:{" "}
-            <span className="text-[#E6EAF0]">{paths.artifacts_dir}</span>
-          </div>
+              <div>
+                <label className="block text-[#D1D5DB] font-medium mb-1">
+                  Max Agent Turns per Attempt (1–30)
+                </label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={maxTurns}
+                  onChange={(e) => setMaxTurns(Number(e.target.value))}
+                  className="font-mono tabular-nums"
+                />
+                <p className="text-[11px] text-[#6B7280] mt-1">
+                  Prevents runaway tool-calling loops inside a single phase
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-[#D1D5DB] font-medium mb-1">
+                  Attempt Execution Timeout (seconds)
+                </label>
+                <Input
+                  type="number"
+                  min={30}
+                  max={3600}
+                  value={timeoutSec}
+                  onChange={(e) => setTimeoutSec(Number(e.target.value))}
+                  className="font-mono tabular-nums"
+                />
+                <p className="text-[11px] text-[#6B7280] mt-1">
+                  Enforced across subprocess Win32 Job Object boundaries
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-[#D1D5DB] font-medium mb-1">
+                  Default Task Cloud Budget (USD)
+                </label>
+                <Input
+                  type="number"
+                  step="0.10"
+                  min={0}
+                  value={budgetUsd}
+                  onChange={(e) => setBudgetUsd(Number(e.target.value))}
+                  className="font-mono tabular-nums"
+                />
+                <p className="text-[11px] text-[#6B7280] mt-1">
+                  Soft/hard spend ceiling for cloud Gemini API invocations
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-2">
+              <SwitchToggle
+                checked={requireMergeApproval}
+                onChange={setRequireMergeApproval}
+                title="Require Human Approval Before Merging Isolated Worktree Changes"
+                description="Even after independent REVIEWER verification passes, patches stay isolated inside the task Git worktree until explicitly approved in the Approval Center."
+              />
+            </div>
+
+            <div className="pt-3 border-t border-[#222530] flex justify-end">
+              <Button type="submit" variant="primary">
+                Save Guardrails
+              </Button>
+            </div>
+          </form>
+        </Surface>
+
+        {/* Group 2: Containment Paths & Zero-Secret Security Posture */}
+        <div className="xl:col-span-5 space-y-4">
+          <Surface className="overflow-hidden">
+            <SurfaceHeader
+              title="Workspace Containment Paths"
+              subtitle="Read-only host directories enforced by WorkspacePathGuard"
+            />
+            {paths ? (
+              <div className="p-4 space-y-3 text-xs font-mono">
+                <div className="rounded-md bg-[#14161D] border border-[#222530] p-3 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-[#6B7280]">
+                    Repository Root
+                  </div>
+                  <div className="text-[#F3F4F6] break-all">
+                    {normalizeWindowsPath(paths.repo_root)}
+                  </div>
+                </div>
+                <div className="rounded-md bg-[#14161D] border border-[#222530] p-3 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-[#6B7280]">
+                    Isolated Git Worktrees
+                  </div>
+                  <div className="text-[#C4B5FD] break-all">
+                    {normalizeWindowsPath(paths.workspaces_dir)}
+                  </div>
+                </div>
+                <div className="rounded-md bg-[#14161D] border border-[#222530] p-3 space-y-1">
+                  <div className="text-[10px] uppercase tracking-wider text-[#6B7280]">
+                    Immutable Artifact Store
+                  </div>
+                  <div className="text-[#D1D5DB] break-all">
+                    {normalizeWindowsPath(paths.artifacts_dir)}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 text-xs font-mono text-[#6B7280]">
+                Loading server containment configuration...
+              </div>
+            )}
+          </Surface>
+
+          <Surface className="p-4 space-y-2.5 text-xs">
+            <div className="flex items-center gap-2 font-mono uppercase tracking-wider text-[#C4B5FD]">
+              <ShieldLockIcon className="w-4 h-4" />
+              <span>Security &amp; Secret Invariants</span>
+            </div>
+            <ul className="space-y-2 text-[#9CA3AF] leading-relaxed">
+              <li>
+                <strong className="text-[#F3F4F6]">
+                  Zero Client Key Exposure:
+                </strong>{" "}
+                <code className="font-mono">GEMINI_API_KEY</code> and internal
+                service HMAC tokens are read exclusively from server-side
+                environment variables and never transmitted to the browser.
+              </li>
+              <li>
+                <strong className="text-[#F3F4F6]">
+                  Win32 Job Object Containment:
+                </strong>{" "}
+                Tool subprocesses run inside bounded Windows Job Objects with
+                kill-on-close process-tree termination.
+              </li>
+              <li>
+                <strong className="text-[#F3F4F6]">
+                  Immutable Role Separation:
+                </strong>{" "}
+                Agents cannot escalate their own tool allowlists or bypass human
+                approval gates.
+              </li>
+            </ul>
+          </Surface>
         </div>
-      )}
+      </div>
     </div>
   );
 }

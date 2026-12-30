@@ -11,37 +11,36 @@ const STYLES: Record<string, string> = {
   approved: "bg-[#10B981]/12 text-[#34D399] border-[#10B981]/30",
   pass: "bg-[#10B981]/12 text-[#34D399] border-[#10B981]/30",
 
-  executing: "bg-[#38BDF8]/12 text-[#38BDF8] border-[#38BDF8]/30",
-  running: "bg-[#38BDF8]/12 text-[#38BDF8] border-[#38BDF8]/30",
-  building: "bg-[#38BDF8]/12 text-[#38BDF8] border-[#38BDF8]/30",
-  preparing_workspace: "bg-[#38BDF8]/12 text-[#38BDF8] border-[#38BDF8]/30",
-  dispatched: "bg-[#38BDF8]/12 text-[#38BDF8] border-[#38BDF8]/30",
+  executing: "bg-[#8B5CF6]/16 text-[#C4B5FD] border-[#8B5CF6]/40",
+  running: "bg-[#8B5CF6]/16 text-[#C4B5FD] border-[#8B5CF6]/40",
+  building: "bg-[#8B5CF6]/16 text-[#C4B5FD] border-[#8B5CF6]/40",
+  preparing_workspace: "bg-[#8B5CF6]/16 text-[#C4B5FD] border-[#8B5CF6]/40",
+  dispatched: "bg-[#8B5CF6]/16 text-[#C4B5FD] border-[#8B5CF6]/40",
+  reviewing: "bg-[#A78BFA]/15 text-[#DDD6FE] border-[#A78BFA]/40",
+  restricted_local: "bg-[#8B5CF6]/14 text-[#C4B5FD] border-[#8B5CF6]/35",
 
-  reviewing: "bg-[#A78BFA]/15 text-[#C4B5FD] border-[#A78BFA]/35",
-  restricted_local: "bg-[#A78BFA]/15 text-[#C4B5FD] border-[#A78BFA]/35",
+  awaiting_approval: "bg-[#F59E0B]/14 text-[#FBBF24] border-[#F59E0B]/35",
+  waiting_approval: "bg-[#F59E0B]/14 text-[#FBBF24] border-[#F59E0B]/35",
+  pending: "bg-[#F59E0B]/14 text-[#FBBF24] border-[#F59E0B]/35",
+  revision_requested: "bg-[#F59E0B]/14 text-[#FBBF24] border-[#F59E0B]/35",
+  changes_requested: "bg-[#F59E0B]/14 text-[#FBBF24] border-[#F59E0B]/35",
+  degraded: "bg-[#F59E0B]/14 text-[#FBBF24] border-[#F59E0B]/35",
+  reconnecting: "bg-[#F59E0B]/14 text-[#FBBF24] border-[#F59E0B]/35",
+  major: "bg-[#F59E0B]/14 text-[#FBBF24] border-[#F59E0B]/35",
+  high: "bg-[#F59E0B]/14 text-[#FBBF24] border-[#F59E0B]/35",
+  warn: "bg-[#F59E0B]/14 text-[#FBBF24] border-[#F59E0B]/35",
 
-  awaiting_approval: "bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/35",
-  waiting_approval: "bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/35",
-  pending: "bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/35",
-  revision_requested: "bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/35",
-  changes_requested: "bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/35",
-  degraded: "bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/35",
-  reconnecting: "bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/35",
-  major: "bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/35",
-  high: "bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/35",
-  warn: "bg-[#F59E0B]/15 text-[#FBBF24] border-[#F59E0B]/35",
-
-  failed: "bg-[#EF4444]/15 text-[#F87171] border-[#EF4444]/35",
-  error: "bg-[#EF4444]/15 text-[#F87171] border-[#EF4444]/35",
-  unhealthy: "bg-[#EF4444]/15 text-[#F87171] border-[#EF4444]/35",
-  offline: "bg-[#EF4444]/15 text-[#F87171] border-[#EF4444]/35",
-  rejected: "bg-[#EF4444]/15 text-[#F87171] border-[#EF4444]/35",
-  blocked: "bg-[#EF4444]/15 text-[#F87171] border-[#EF4444]/35",
-  critical: "bg-[#EF4444]/15 text-[#F87171] border-[#EF4444]/35",
-  timed_out: "bg-[#EF4444]/15 text-[#F87171] border-[#EF4444]/35",
+  failed: "bg-[#EF4444]/14 text-[#F87171] border-[#EF4444]/35",
+  error: "bg-[#EF4444]/14 text-[#F87171] border-[#EF4444]/35",
+  unhealthy: "bg-[#EF4444]/14 text-[#F87171] border-[#EF4444]/35",
+  offline: "bg-[#EF4444]/14 text-[#F87171] border-[#EF4444]/35",
+  rejected: "bg-[#EF4444]/14 text-[#F87171] border-[#EF4444]/35",
+  blocked: "bg-[#EF4444]/14 text-[#F87171] border-[#EF4444]/35",
+  critical: "bg-[#EF4444]/14 text-[#F87171] border-[#EF4444]/35",
+  timed_out: "bg-[#EF4444]/14 text-[#F87171] border-[#EF4444]/35",
 };
 
-const DEFAULT_STYLE = "bg-[#1F242D] text-[#9BA4B4] border-[#2E3644]";
+const DEFAULT_STYLE = "bg-[#1B1E27] text-[#9CA3AF] border-[#2F3342]";
 
 export function StatusBadge({ status, className = "" }: StatusBadgeProps) {
   const key = (status || "unknown").toLowerCase();
@@ -50,11 +49,12 @@ export function StatusBadge({ status, className = "" }: StatusBadgeProps) {
     key === "executing" ||
     key === "building" ||
     key === "reviewing" ||
-    key === "running";
+    key === "running" ||
+    key === "preparing_workspace";
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-mono uppercase tracking-wider border ${color} ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[10px] font-mono font-medium uppercase tracking-wider border whitespace-nowrap shrink-0 ${color} ${className}`}
     >
       {isAnimated && (
         <span className="h-1.5 w-1.5 rounded-full bg-current animate-pulse" />

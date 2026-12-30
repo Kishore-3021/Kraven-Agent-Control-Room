@@ -1,5 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 import { StatusBadge, formatBytes } from "../../components/StatusBadge";
+import {
+  CpuIcon,
+  ModelsIcon,
+  RefreshIcon,
+  ShieldLockIcon,
+} from "../../components/ui/Icons";
+import {
+  Button,
+  EmptyState,
+  Input,
+  PageHeader,
+  Select,
+  Surface,
+  SurfaceHeader,
+  SwitchToggle,
+} from "../../components/ui/Primitives";
 import { apiClient } from "../../services/apiClient";
 import type {
   ModelUsageSummary,
@@ -80,24 +96,21 @@ export function ModelsView() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">
-            Model Providers &amp; Routing Policy
-          </h1>
-          <p className="text-xs text-[#9BA4B4]">
-            Configure Gemini Cloud API and Local Ollama models, privacy gates, and 8 GB VRAM scheduling (credentials stay strictly server-side)
-          </p>
-        </div>
-        {notice && (
-          <span className="text-xs font-mono text-[#34D399] bg-[#10B981]/10 border border-[#10B981]/30 px-3 py-1 rounded">
-            {notice}
-          </span>
-        )}
-      </div>
+      <PageHeader
+        eyebrow="05 · Hybrid Inference Layer"
+        title="Models, Providers & Routing Policy"
+        subtitle="Manage Google Gemini Cloud API and Local Ollama inference bindings, privacy restrictions, fallback rules, and 8 GB VRAM concurrency."
+        actions={
+          notice && (
+            <span className="text-xs font-mono text-[#34D399] bg-[#10B981]/10 border border-[#10B981]/30 px-3 py-1.5 rounded-md">
+              {notice}
+            </span>
+          )
+        }
+      />
 
-      {/* Provider Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {/* Side-by-Side Equal-Height Provider Cards */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
         {configs.map((cfg) => {
           const isOllama = cfg.provider === "ollama";
           const status = isOllama
@@ -117,135 +130,148 @@ export function ModelsView() {
               }
               loadedModels={isOllama ? ollamaHealth?.loaded_models || [] : []}
               saving={saving}
-              onProbe={() => handleProbe(cfg.provider)}
-              onSaveDefaults={(b, r) => handleSaveProviderDefaults(cfg, b, r)}
+              onProbe={() => void handleProbe(cfg.provider)}
+              onSaveDefaults={(b, r) =>
+                void handleSaveProviderDefaults(cfg, b, r)
+              }
             />
           );
         })}
       </div>
 
-      {/* Routing Policy Editor */}
+      {/* Routing Policy & Privacy Enforcement */}
       {policy && (
-        <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-3">
-          <div className="flex items-center justify-between">
+        <Surface className="p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
+              <h2 className="text-xs font-mono uppercase tracking-wider text-[#D1D5DB]">
                 Privacy-Aware Routing Policy
               </h2>
-              <p className="text-xs text-[#667085] mt-0.5">
-                Invariant: <code>restricted_local</code> tasks are permanently barred from cloud fallback.
+              <p className="text-xs text-[#6B7280] mt-0.5">
+                Hard invariant:{" "}
+                <code className="font-mono text-[#C4B5FD]">
+                  restricted_local
+                </code>{" "}
+                workloads are permanently barred from cloud transmission or
+                cloud fallback.
               </p>
             </div>
-            <StatusBadge status="restricted_local" />
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-mono text-[#9CA3AF]">
+                VRAM Concurrency Cap:{" "}
+                <strong className="text-[#F3F4F6]">
+                  {policy.ollama_max_concurrent_requests}
+                </strong>
+              </span>
+              <StatusBadge status="restricted_local" />
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-            <div className="rounded border border-[#232933] bg-[#171B22] p-3">
-              <label className="block text-[#9BA4B4] mb-1">
-                Global Routing Mode
-              </label>
-              <select
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+            <div className="rounded-md border border-[#222530] bg-[#14161D] p-3 flex flex-col justify-between gap-2">
+              <div>
+                <label className="block text-xs font-medium text-[#F3F4F6]">
+                  Global Routing Mode
+                </label>
+                <p className="text-[11px] text-[#9CA3AF] mt-0.5">
+                  Default provider selection when task override is Auto
+                </p>
+              </div>
+              <Select
+                aria-label="Global Routing Mode"
                 value={policy.default_mode}
                 onChange={(e) =>
-                  handleSavePolicy({
+                  void handleSavePolicy({
                     ...policy,
                     default_mode: e.target
                       .value as RoutingPolicy["default_mode"],
                   })
                 }
-                className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 text-xs text-[#E6EAF0]"
               >
                 <option value="hybrid_auto">
-                  Hybrid Auto (Local coding + Cloud complex/review)
+                  Hybrid Auto (Local + Cloud Review)
                 </option>
-                <option value="cloud_preferred">Cloud Preferred</option>
+                <option value="cloud_preferred">Cloud Gemini Preferred</option>
                 <option value="local_only">Local Ollama Only</option>
-              </select>
+              </Select>
             </div>
 
-            <label className="rounded border border-[#232933] bg-[#171B22] p-3 flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={policy.prefer_cross_provider_review}
-                onChange={(e) =>
-                  handleSavePolicy({
-                    ...policy,
-                    prefer_cross_provider_review: e.target.checked,
-                  })
-                }
-                className="mt-0.5"
-              />
-              <div>
-                <div className="font-medium text-[#E6EAF0]">
-                  Cross-Provider Independent Review
-                </div>
-                <div className="text-[11px] text-[#9BA4B4]">
-                  Route REVIEWER to Gemini when BUILDER uses local Ollama (non-restricted tasks)
-                </div>
-              </div>
-            </label>
+            <SwitchToggle
+              checked={policy.prefer_cross_provider_review}
+              onChange={(checked) =>
+                void handleSavePolicy({
+                  ...policy,
+                  prefer_cross_provider_review: checked,
+                })
+              }
+              title="Cross-Provider Independent Review"
+              description="Route REVIEWER to Gemini when BUILDER uses local Ollama on non-restricted tasks."
+            />
 
-            <label className="rounded border border-[#232933] bg-[#171B22] p-3 flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={policy.allow_cloud_to_local_fallback}
-                onChange={(e) =>
-                  handleSavePolicy({
-                    ...policy,
-                    allow_cloud_to_local_fallback: e.target.checked,
-                  })
-                }
-                className="mt-0.5"
-              />
-              <div>
-                <div className="font-medium text-[#E6EAF0]">
-                  Cloud &rarr; Local Fallback
-                </div>
-                <div className="text-[11px] text-[#9BA4B4]">
-                  Fall back to local Ollama if Gemini quota/network fails
-                </div>
-              </div>
-            </label>
+            <SwitchToggle
+              checked={policy.allow_cloud_to_local_fallback}
+              onChange={(checked) =>
+                void handleSavePolicy({
+                  ...policy,
+                  allow_cloud_to_local_fallback: checked,
+                })
+              }
+              title="Cloud -> Local Resilience Fallback"
+              description="Fall back to local quantized Ollama when Gemini quota or connectivity is unavailable."
+            />
           </div>
-        </div>
+        </Surface>
       )}
 
-      {/* Per-Model Request & Latency Summary */}
-      <div className="rounded-md border border-[#232933] bg-[#111419] overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-[#232933] text-xs font-mono uppercase tracking-wider text-[#9BA4B4]">
-          Recorded Model Usage &amp; Latency
-        </div>
+      {/* Recorded Model Usage & Latency Table */}
+      <Surface className="overflow-hidden">
+        <SurfaceHeader
+          title="Recorded Model Usage & Latency"
+          subtitle="Aggregated strictly from persisted SQLite model_requests records"
+        />
         {usage.length === 0 ? (
-          <div className="p-5 text-xs text-[#667085]">
-            No model invocations recorded yet. Usage metrics populate strictly from real agent executions.
-          </div>
+          <EmptyState
+            icon={<ModelsIcon className="w-5 h-5" />}
+            title="No Model Invocations Recorded Yet"
+            description="Latency, token throughput, and cost telemetry populate automatically from real agent executions."
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs font-mono">
-              <thead className="bg-[#141820] text-[#667085] text-[11px]">
+              <thead className="bg-[#14161D] text-[#6B7280] text-[11px] uppercase tracking-wider border-b border-[#222530]">
                 <tr>
-                  <th className="px-3 py-2">Provider</th>
-                  <th className="px-3 py-2">Model</th>
-                  <th className="px-3 py-2">Requests (OK/Fail)</th>
-                  <th className="px-3 py-2">Avg Latency</th>
-                  <th className="px-3 py-2">Total Tokens</th>
-                  <th className="px-3 py-2">Cost (USD)</th>
+                  <th className="px-4 py-2.5">Provider</th>
+                  <th className="px-4 py-2.5">Model</th>
+                  <th className="px-4 py-2.5">Requests (OK / Fail)</th>
+                  <th className="px-4 py-2.5">Avg / Max Latency</th>
+                  <th className="px-4 py-2.5">Total Tokens</th>
+                  <th className="px-4 py-2.5">Cost (USD)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#232933]/70 tabular-nums">
+              <tbody className="divide-y divide-[#222530]/70 tabular-nums">
                 {usage.map((u) => (
-                  <tr key={`${u.provider}:${u.model_name}`}>
-                    <td className="px-3 py-2 text-[#9BA4B4]">{u.provider}</td>
-                    <td className="px-3 py-2 text-[#E6EAF0]">{u.model_name}</td>
-                    <td className="px-3 py-2">
-                      {u.total_requests} ({u.succeeded_requests}/
+                  <tr
+                    key={`${u.provider}:${u.model_name}`}
+                    className="hover:bg-[#14161D]/60"
+                  >
+                    <td className="px-4 py-2.5 text-[#9CA3AF]">{u.provider}</td>
+                    <td className="px-4 py-2.5 text-[#F3F4F6] font-medium">
+                      {u.model_name}
+                    </td>
+                    <td className="px-4 py-2.5 text-[#D1D5DB]">
+                      {u.total_requests} ({u.succeeded_requests} /{" "}
                       {u.failed_requests})
                     </td>
-                    <td className="px-3 py-2">{u.avg_latency_ms} ms</td>
-                    <td className="px-3 py-2">
+                    <td className="px-4 py-2.5 text-[#D1D5DB]">
+                      {u.avg_latency_ms} ms{" "}
+                      <span className="text-[#6B7280]">
+                        / {u.max_latency_ms} ms
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 text-[#C4B5FD]">
                       {u.total_tokens.toLocaleString()}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-4 py-2.5 text-[#34D399]">
                       {u.estimated_cost_usd === null
                         ? "N/A"
                         : u.is_estimate
@@ -258,7 +284,7 @@ export function ModelsView() {
             </table>
           </div>
         )}
-      </div>
+      </Surface>
     </div>
   );
 }
@@ -287,128 +313,170 @@ function ProviderCard({
   onSaveDefaults: (builderModel: string, reviewerModel: string) => void;
 }) {
   const [builderModel, setBuilderModel] = useState(cfg.default_builder_model);
-  const [reviewerModel, setReviewerModel] = useState(cfg.default_reviewer_model);
+  const [reviewerModel, setReviewerModel] = useState(
+    cfg.default_reviewer_model
+  );
+  const isOllama = cfg.provider === "ollama";
 
   return (
-    <div className="rounded-md border border-[#232933] bg-[#111419] p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-semibold uppercase tracking-wide">
-            {cfg.provider === "ollama"
-              ? "Local Ollama Daemon"
-              : "Google Gemini Cloud API"}
-          </h3>
-          <div className="text-[11px] font-mono text-[#667085]">
-            {cfg.provider === "ollama"
-              ? cfg.base_url
-              : geminiConfigured
-                ? "Server-side GEMINI_API_KEY configured (redacted)"
-                : "Server-side GEMINI_API_KEY not set in .env"}
+    <Surface className="p-4 flex flex-col justify-between gap-4 h-full">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#A78BFA]">
+              {isOllama ? "Local Hardware Provider" : "Cloud API Provider"}
+            </div>
+            <h3 className="text-sm font-semibold text-[#F3F4F6] mt-0.5">
+              {isOllama ? "Local Ollama Daemon" : "Google Gemini Cloud API"}
+            </h3>
+            <div className="text-[11px] font-mono text-[#6B7280] mt-0.5">
+              {isOllama
+                ? cfg.base_url || "http://127.0.0.1:11434"
+                : geminiConfigured
+                  ? "Server-side GEMINI_API_KEY configured (redacted)"
+                  : "Server-side GEMINI_API_KEY unset in .env"}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <StatusBadge status={status} />
+            <Button
+              variant="secondary"
+              size="xs"
+              icon={<RefreshIcon className="w-3 h-3" />}
+              disabled={saving}
+              onClick={onProbe}
+            >
+              Probe
+            </Button>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <StatusBadge status={status} />
-          <button
-            type="button"
-            disabled={saving}
-            onClick={onProbe}
-            className="px-2 py-1 rounded border border-[#2E3644] text-[11px] font-mono text-[#9BA4B4] hover:text-[#E6EAF0] cursor-pointer"
-          >
-            Probe
-          </button>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div>
+            <label className="block text-[11px] font-medium text-[#D1D5DB] mb-1">
+              Default BUILDER Model
+            </label>
+            {isOllama && availableModels.length > 0 ? (
+              <Select
+                value={builderModel}
+                onChange={(e) => setBuilderModel(e.target.value)}
+                className="font-mono"
+              >
+                {availableModels.map((m) => (
+                  <option key={m.name} value={m.name}>
+                    {m.name} ({formatBytes(m.size_bytes)})
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <Input
+                type="text"
+                value={builderModel}
+                onChange={(e) => setBuilderModel(e.target.value)}
+                className="font-mono"
+              />
+            )}
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-[#D1D5DB] mb-1">
+              Default REVIEWER Model
+            </label>
+            {isOllama && availableModels.length > 0 ? (
+              <Select
+                value={reviewerModel}
+                onChange={(e) => setReviewerModel(e.target.value)}
+                className="font-mono"
+              >
+                {availableModels.map((m) => (
+                  <option key={m.name} value={m.name}>
+                    {m.name} ({formatBytes(m.size_bytes)})
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <Input
+                type="text"
+                value={reviewerModel}
+                onChange={(e) => setReviewerModel(e.target.value)}
+                className="font-mono"
+              />
+            )}
+          </div>
         </div>
+
+        {isOllama ? (
+          <div className="pt-3 border-t border-[#222530] space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-mono text-[#9CA3AF]">
+              <span className="inline-flex items-center gap-1.5">
+                <CpuIcon className="w-3.5 h-3.5 text-[#A78BFA]" />
+                <span>Discovered Local Models ({availableModels.length})</span>
+              </span>
+              <span className="text-[#6B7280] tabular-nums">
+                {loadedModels.length} VRAM resident
+              </span>
+            </div>
+            {availableModels.length === 0 ? (
+              <div className="text-xs text-[#6B7280]">
+                No local models discovered on 127.0.0.1:11434.
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                {availableModels.map((m) => {
+                  const loaded = loadedModels.some((l) => l.name === m.name);
+                  return (
+                    <span
+                      key={m.name}
+                      className={`px-2 py-0.5 rounded-md border text-[11px] font-mono ${
+                        loaded
+                          ? "border-[#10B981]/45 bg-[#10B981]/12 text-[#34D399]"
+                          : "border-[#222530] bg-[#14161D] text-[#D1D5DB]"
+                      }`}
+                    >
+                      {m.name} · {formatBytes(m.size_bytes)}
+                      {loaded ? " [VRAM]" : ""}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="pt-3 border-t border-[#222530] space-y-2">
+            <div className="rounded-md border border-[#222530] bg-[#14161D] p-3 text-[11px] space-y-1.5">
+              <div className="flex items-center gap-1.5 font-mono text-[#C4B5FD]">
+                <ShieldLockIcon className="w-3.5 h-3.5" />
+                <span>Credential & Quota Posture</span>
+              </div>
+              <p className="text-[#9CA3AF] leading-relaxed">
+                API keys remain strictly server-side inside the Python Agent
+                Runtime process and are never serialized to browser storage or
+                REST responses.
+              </p>
+              <div className="flex flex-wrap gap-4 font-mono text-[#6B7280] pt-0.5 tabular-nums">
+                <span>Timeout: {cfg.timeout_seconds}s</span>
+                <span>Bounded Retries: {cfg.max_retries}</span>
+                <span>Max Concurrency: {cfg.max_concurrency}</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-        <div>
-          <label className="block text-[11px] text-[#9BA4B4] mb-1">
-            Default BUILDER Model
-          </label>
-          {cfg.provider === "ollama" && availableModels.length > 0 ? (
-            <select
-              value={builderModel}
-              onChange={(e) => setBuilderModel(e.target.value)}
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 font-mono text-xs"
-            >
-              {availableModels.map((m) => (
-                <option key={m.name} value={m.name}>
-                  {m.name} ({formatBytes(m.size_bytes)})
-                </option>
-              ))}
-            </select>
-          ) : (
-            <input
-              type="text"
-              value={builderModel}
-              onChange={(e) => setBuilderModel(e.target.value)}
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 font-mono text-xs"
-            />
-          )}
-        </div>
-
-        <div>
-          <label className="block text-[11px] text-[#9BA4B4] mb-1">
-            Default REVIEWER Model
-          </label>
-          {cfg.provider === "ollama" && availableModels.length > 0 ? (
-            <select
-              value={reviewerModel}
-              onChange={(e) => setReviewerModel(e.target.value)}
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 font-mono text-xs"
-            >
-              {availableModels.map((m) => (
-                <option key={m.name} value={m.name}>
-                  {m.name} ({formatBytes(m.size_bytes)})
-                </option>
-              ))}
-            </select>
-          ) : (
-            <input
-              type="text"
-              value={reviewerModel}
-              onChange={(e) => setReviewerModel(e.target.value)}
-              className="w-full rounded border border-[#232933] bg-[#0B0D10] px-2.5 py-1.5 font-mono text-xs"
-            />
-          )}
-        </div>
-      </div>
-
-      {cfg.provider === "ollama" && availableModels.length > 0 && (
-        <div className="pt-2 border-t border-[#232933]">
-          <div className="text-[11px] font-mono text-[#667085] mb-1.5">
-            Discovered Local Ollama Models ({availableModels.length})
-          </div>
-          <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-            {availableModels.map((m) => {
-              const loaded = loadedModels.some((l) => l.name === m.name);
-              return (
-                <span
-                  key={m.name}
-                  className={`px-2 py-0.5 rounded border text-[11px] font-mono ${
-                    loaded
-                      ? "border-[#10B981]/50 bg-[#10B981]/10 text-[#34D399]"
-                      : "border-[#232933] bg-[#171B22] text-[#CBD5E1]"
-                  }`}
-                >
-                  {m.name} · {formatBytes(m.size_bytes)}
-                  {loaded ? " [VRAM]" : ""}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <div className="flex justify-end pt-1">
-        <button
-          type="button"
+      <div className="flex items-center justify-between pt-3 border-t border-[#222530]">
+        <span className="text-[11px] font-mono text-[#6B7280] tabular-nums">
+          timeout {cfg.timeout_seconds}s · retries {cfg.max_retries}
+        </span>
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={saving}
           onClick={() => onSaveDefaults(builderModel, reviewerModel)}
-          className="px-3 py-1 rounded bg-[#1F242D] border border-[#2E3644] text-xs hover:border-[#38BDF8] cursor-pointer"
         >
           Save Defaults
-        </button>
+        </Button>
       </div>
-    </div>
+    </Surface>
   );
 }
