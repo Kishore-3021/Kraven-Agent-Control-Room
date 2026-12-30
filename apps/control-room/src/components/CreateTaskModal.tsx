@@ -3,15 +3,27 @@ import { AlertTriangleIcon, CloseIcon, ShieldLockIcon } from "./ui/Icons";
 import { Button, Input, Select, Textarea } from "./ui/Primitives";
 import { apiClient } from "../services/apiClient";
 import { useControlRoom } from "../stores/controlRoomStore";
-import type { ComplexityHint, PrivacyLevel } from "../types/api";
+import type {
+  AssignmentMode,
+  CapabilityMatchResult,
+  ComplexityHint,
+  PrivacyLevel,
+  TaskMode,
+} from "../types/api";
 
 export function CreateTaskModal() {
   const { state, dispatch } = useControlRoom();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [criteriaLines, setCriteriaLines] = useState(
-    "All new functions include unit tests and pass test execution\nZero regressions in existing workspace checks"
+    "All deliverables or code changes satisfy acceptance checks with concrete evidence\nZero regressions in existing workspace verification"
   );
+  const [taskMode, setTaskMode] = useState<TaskMode>("workspace_mutation");
+  const [assignmentMode, setAssignmentMode] =
+    useState<AssignmentMode>("manual");
+  const [requiredCapsText, setRequiredCapsText] = useState("");
+  const [matchPreview, setMatchPreview] =
+    useState<CapabilityMatchResult | null>(null);
   const [workspacePath, setWorkspacePath] = useState("");
   const [privacyLevel, setPrivacyLevel] = useState<PrivacyLevel>("internal");
   const [complexityHint, setComplexityHint] =
@@ -38,20 +50,70 @@ export function CreateTaskModal() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [state.isCreateTaskOpen, dispatch]);
 
+  useEffect(() => {
+    if (!state.isCreateTaskOpen || assignmentMode !== "capability_auto") {
+      setMatchPreview(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      const caps = requiredCapsText
+        .split(",")
+        .map((c) => c.trim().toLowerCase())
+        .filter(Boolean);
+      apiClient
+        .previewCapabilityMatch({
+          task_mode: taskMode,
+          required_capabilities: caps,
+          privacy_level: privacyLevel,
+          text_hint: `${title} ${description}`,
+        })
+        .then(setMatchPreview)
+        .catch(() => setMatchPreview(null));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [
+    assignmentMode,
+    description,
+    privacyLevel,
+    requiredCapsText,
+    state.isCreateTaskOpen,
+    taskMode,
+    title,
+  ]);
+
   if (!state.isCreateTaskOpen) return null;
 
   const effectiveWorkspace = workspacePath.trim() || state.defaultWorkspacePath;
   const privacyConflict =
     privacyLevel === "restricted_local" && preferredProvider === "gemini";
 
+  const enabledAgents = state.agents.filter((a) => a.enabled !== false);
+
+  const primaryPool = enabledAgents.filter((a) => {
+    const mode = a.execution_mode || (a.role === "BUILDER" ? "worktree_mutation" : "readonly_audit");
+    if (taskMode === "workspace_mutation") return mode === "worktree_mutation";
+    if (taskMode === "deliverable_artifact") return mode === "deliverable_artifact";
+    return true;
+  });
+
+  const noDeliverableSpecialists =
+    taskMode === "deliverable_artifact" && primaryPool.length === 0;
   const builderCandidates =
-    state.agents.filter((a) => a.role === "BUILDER").length > 0
-      ? state.agents.filter((a) => a.role === "BUILDER")
-      : [{ id: "builder", display_name: "Builder Agent", role: "BUILDER" }];
+    primaryPool.length > 0
+      ? primaryPool
+      : taskMode === "deliverable_artifact"
+        ? []
+        : [{ id: "builder", display_name: "Builder Agent", role: "BUILDER" }];
+
+  const verifierPool = enabledAgents.filter(
+    (a) =>
+      (a.engine_class === "independent_auditor" || a.role !== "BUILDER") &&
+      a.id !== builderAgentId
+  );
 
   const reviewerCandidates =
-    state.agents.filter((a) => a.role !== "BUILDER").length > 0
-      ? state.agents.filter((a) => a.role !== "BUILDER")
+    verifierPool.length > 0
+      ? verifierPool
       : [{ id: "reviewer", display_name: "Reviewer Agent", role: "REVIEWER" }];
 
   const handleSubmit = async (e: FormEvent) => {
@@ -85,6 +147,10 @@ export function CreateTaskModal() {
     setSubmitting(true);
     try {
       const idemKey = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      const caps = requiredCapsText
+        .split(",")
+        .map((c) => c.trim().toLowerCase())
+        .filter(Boolean);
       const created = await apiClient.createTask(
         {
           title: title.trim(),
@@ -95,8 +161,13 @@ export function CreateTaskModal() {
           complexity_hint: complexityHint,
           preferred_provider: preferredProvider,
           preferred_model: preferredModel.trim() || null,
-          builder_agent_id: builderAgentId,
-          reviewer_agent_id: reviewerAgentId,
+          task_mode: taskMode,
+          assignment_mode: assignmentMode,
+          required_capabilities: caps,
+          builder_agent_id:
+            assignmentMode === "capability_auto" ? "auto" : builderAgentId,
+          reviewer_agent_id:
+            assignmentMode === "capability_auto" ? "auto" : reviewerAgentId,
           max_revisions: maxRevisions,
           budget_usd: budgetUsd ? Number(budgetUsd) : null,
         },
@@ -131,10 +202,10 @@ export function CreateTaskModal() {
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#222530] bg-[#14161D]">
           <div>
             <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#A78BFA]">
-              Isolated Worktree Dispatch
+              Multi-Specialist Workforce Dispatch
             </div>
             <h2 className="text-sm font-semibold text-[#F3F4F6] mt-0.5">
-              Assign Engineering Task
+              Assign Engineering or Specialist Task
             </h2>
           </div>
           <button
@@ -149,7 +220,7 @@ export function CreateTaskModal() {
 
         <form
           onSubmit={handleSubmit}
-          className="p-5 space-y-4 max-h-[82vh] overflow-y-auto"
+          className="p-5 space-y-4 max-h-[84vh] overflow-y-auto"
         >
           {error && (
             <div className="rounded-md border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#FCA5A5] flex items-center gap-2">
@@ -157,6 +228,46 @@ export function CreateTaskModal() {
               <span>{error}</span>
             </div>
           )}
+
+          {/* Task Execution Mode Selector (Pill Tabs — preserves combobox order!) */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {[
+              {
+                id: "workspace_mutation" as TaskMode,
+                title: "Code / Worktree",
+                desc: "Isolated Git branch & diff",
+              },
+              {
+                id: "deliverable_artifact" as TaskMode,
+                title: "Deliverable Report",
+                desc: "Research, Data, PRD, UX, Plan",
+              },
+              {
+                id: "readonly_audit" as TaskMode,
+                title: "Read-Only Audit",
+                desc: "Security, A11y, SRE inspection",
+              },
+            ].map((m) => {
+              const active = taskMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setTaskMode(m.id)}
+                  className={`text-left rounded-lg border px-3 py-2 transition-colors cursor-pointer ${
+                    active
+                      ? "border-[#8B5CF6] bg-[#8B5CF6]/14 text-[#F3F4F6]"
+                      : "border-[#222530] bg-[#14161D] text-[#9CA3AF] hover:border-[#2F3342]"
+                  }`}
+                >
+                  <div className="text-xs font-semibold">{m.title}</div>
+                  <div className="text-[10px] font-mono text-[#6B7280] mt-0.5">
+                    {m.desc}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
 
           {/* Task Definition */}
           <div className="space-y-3">
@@ -168,7 +279,7 @@ export function CreateTaskModal() {
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g., Implement token-bucket rate limiter module with unit tests"
+                placeholder="e.g., Audit authentication endpoints or implement rate limiter"
                 required
               />
             </div>
@@ -181,7 +292,7 @@ export function CreateTaskModal() {
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe exact requirements, target modules, edge cases, and architectural constraints..."
+                placeholder="Describe exact requirements, target files/datasets, constraints, and expected deliverable..."
                 required
               />
             </div>
@@ -204,7 +315,7 @@ export function CreateTaskModal() {
           </div>
 
           {/* Workspace & Privacy Classification */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1 border-t border-[#222530]">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#222530]">
             <div>
               <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
                 Target Workspace Path
@@ -305,54 +416,113 @@ export function CreateTaskModal() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
-                Implementation Agent
-              </label>
-              <Select
-                aria-label="Assigned Implementation Agent"
-                value={builderAgentId}
-                onChange={(e) => setBuilderAgentId(e.target.value)}
-              >
-                {builderCandidates.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.display_name} (@{a.id} · {a.role})
-                  </option>
-                ))}
-              </Select>
+          {/* Specialist Assignment Mode: Manual vs Capability Auto-Match */}
+          <div className="pt-2 border-t border-[#222530] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[#D1D5DB]">
+                Specialist Pairing Strategy
+              </span>
+              <div className="inline-flex rounded-md border border-[#222530] bg-[#14161D] p-0.5 text-[11px] font-mono">
+                <button
+                  type="button"
+                  onClick={() => setAssignmentMode("manual")}
+                  className={`px-2.5 py-1 rounded cursor-pointer ${
+                    assignmentMode === "manual"
+                      ? "bg-[#8B5CF6]/20 text-[#DDD6FE]"
+                      : "text-[#9CA3AF]"
+                  }`}
+                >
+                  Manual Pairing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAssignmentMode("capability_auto")}
+                  className={`px-2.5 py-1 rounded cursor-pointer ${
+                    assignmentMode === "capability_auto"
+                      ? "bg-[#8B5CF6]/20 text-[#DDD6FE]"
+                      : "text-[#9CA3AF]"
+                  }`}
+                >
+                  Capability Auto-Match
+                </button>
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
-                Independent Verifier
-              </label>
-              <Select
-                aria-label="Assigned Independent Reviewer"
-                value={reviewerAgentId}
-                onChange={(e) => setReviewerAgentId(e.target.value)}
-              >
-                {reviewerCandidates.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.display_name} (@{a.id} · {a.role})
-                  </option>
-                ))}
-              </Select>
-            </div>
+            {assignmentMode === "capability_auto" ? (
+              <div className="space-y-2">
+                <Input
+                  type="text"
+                  value={requiredCapsText}
+                  onChange={(e) => setRequiredCapsText(e.target.value)}
+                  placeholder="Optional capability tags (e.g., security_audit, data_analysis, ui_ux) — or auto-inferred from title"
+                  className="font-mono"
+                />
+                {matchPreview && (
+                  <div className="rounded-md border border-[#8B5CF6]/35 bg-[#8B5CF6]/10 px-3 py-2 text-[11px] font-mono text-[#DDD6FE]">
+                    {matchPreview.summary}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
+                    Primary Specialist
+                  </label>
+                  <Select
+                    aria-label="Assigned Implementation Agent"
+                    value={builderAgentId}
+                    onChange={(e) => setBuilderAgentId(e.target.value)}
+                  >
+                    {builderCandidates.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.display_name} (@{a.id} · {a.role})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
-                Model Override (Optional)
-              </label>
-              <Input
-                type="text"
-                value={preferredModel}
-                onChange={(e) => setPreferredModel(e.target.value)}
-                placeholder="e.g. qwen2.5-coder:7b"
-                className="font-mono"
-              />
-            </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
+                    Independent Verifier
+                  </label>
+                  <Select
+                    aria-label="Assigned Independent Reviewer"
+                    value={reviewerAgentId}
+                    onChange={(e) => setReviewerAgentId(e.target.value)}
+                  >
+                    {reviewerCandidates.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.display_name} (@{a.id} · {a.role})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#D1D5DB] mb-1">
+                    Model Override (Optional)
+                  </label>
+                  <Input
+                    type="text"
+                    value={preferredModel}
+                    onChange={(e) => setPreferredModel(e.target.value)}
+                    placeholder="e.g. qwen2.5-coder:7b"
+                    className="font-mono"
+                  />
+                </div>
+              </div>
+            )}
           </div>
+
+          {noDeliverableSpecialists && (
+            <div className="rounded-md border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-3.5 py-2.5 text-xs text-[#FCD34D]">
+              No deliverable specialists are enabled. Activate a research, data,
+              or advisory specialist in <strong>02 Agents</strong> (or use
+              &ldquo;Activate 9-Domain Flagships&rdquo;) before submitting a
+              Deliverable Report task.
+            </div>
+          )}
 
           {privacyConflict && (
             <div className="rounded-md border border-[#F59E0B]/40 bg-[#F59E0B]/10 px-3.5 py-2.5 text-xs text-[#FCD34D] flex items-start gap-2.5">
@@ -378,7 +548,7 @@ export function CreateTaskModal() {
             <Button
               type="submit"
               variant="primary"
-              disabled={submitting || privacyConflict}
+              disabled={submitting || privacyConflict || noDeliverableSpecialists}
             >
               {submitting ? "Dispatching..." : "Submit Task"}
             </Button>

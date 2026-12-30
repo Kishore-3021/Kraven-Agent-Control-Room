@@ -9,7 +9,8 @@ use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 use crate::agents::{
-    AgentAttemptHistoryItem, AgentMessageRecord, AgentService, ToolExecutionRecord,
+    AgentAttemptHistoryItem, AgentMessageRecord, AgentService, CapabilityMatchRequest,
+    ToolExecutionRecord,
 };
 use crate::approvals::ApprovalRecord;
 use crate::config::AppConfig;
@@ -31,6 +32,12 @@ pub struct TaskCreateInput {
     pub preferred_model: Option<String>,
     pub builder_agent_id: Option<String>,
     pub reviewer_agent_id: Option<String>,
+    #[serde(default = "default_task_mode")]
+    pub task_mode: Option<String>,
+    #[serde(default)]
+    pub assignment_mode: Option<String>,
+    #[serde(default)]
+    pub required_capabilities: Option<Vec<String>>,
     pub max_revisions: Option<i64>,
     pub max_turns_per_attempt: Option<i64>,
     pub timeout_seconds: Option<i64>,
@@ -46,6 +53,9 @@ fn default_complexity() -> String {
 fn default_provider() -> String {
     "auto".to_string()
 }
+fn default_task_mode() -> Option<String> {
+    Some("workspace_mutation".to_string())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskSummary {
@@ -55,6 +65,10 @@ pub struct TaskSummary {
     pub description: String,
     pub acceptance_criteria: Vec<String>,
     pub status: String,
+    pub task_mode: String,
+    pub assignment_mode: String,
+    pub required_capabilities: Vec<String>,
+    pub matched_score_summary: Option<String>,
     pub assigned_agent_id: Option<String>,
     pub builder_agent_id: String,
     pub reviewer_agent_id: String,
@@ -176,59 +190,143 @@ impl TaskService {
         let canonical_ws = validate_target_workspace_path(&input.target_workspace_path)?;
         let ws_display = strip_verbatim_prefix(&canonical_ws);
 
-        let builder_agent_id = input
-            .builder_agent_id
+        let task_mode = input
+            .task_mode
             .as_deref()
-            .map(str::trim)
+            .map(|s| s.trim().to_lowercase())
             .filter(|s| !s.is_empty())
-            .unwrap_or("builder")
-            .to_string();
-        let reviewer_agent_id = input
-            .reviewer_agent_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("reviewer")
-            .to_string();
-
-        let builder_role: Option<String> =
-            sqlx::query_scalar("SELECT role FROM agents WHERE id = ?1")
-                .bind(&builder_agent_id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| e.to_string())?;
-        match builder_role.as_deref() {
-            Some("BUILDER") => {}
-            Some(r) => {
-                return Err(format!(
-                    "Assigned builder_agent_id '{builder_agent_id}' has role '{r}'; must be BUILDER"
-                ));
-            }
-            None => {
-                return Err(format!(
-                    "Assigned builder_agent_id '{builder_agent_id}' is not registered"
-                ));
-            }
+            .unwrap_or_else(|| "workspace_mutation".to_string());
+        if !matches!(
+            task_mode.as_str(),
+            "workspace_mutation" | "readonly_audit" | "deliverable_artifact"
+        ) {
+            return Err(
+                "task_mode must be 'workspace_mutation', 'readonly_audit', or 'deliverable_artifact'"
+                    .to_string(),
+            );
         }
 
-        let reviewer_role: Option<String> =
-            sqlx::query_scalar("SELECT role FROM agents WHERE id = ?1")
-                .bind(&reviewer_agent_id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| e.to_string())?;
-        match reviewer_role.as_deref() {
-            Some("REVIEWER" | "SECURITY_AUDITOR" | "ARCHITECT" | "QA_ENGINEER") => {}
-            Some(r) => {
-                return Err(format!(
-                    "Assigned reviewer_agent_id '{reviewer_agent_id}' has role '{r}'; must be a review/audit role"
-                ));
+        let requested_assignment_mode = input
+            .assignment_mode
+            .as_deref()
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "manual".to_string());
+        let is_auto_match = requested_assignment_mode == "capability_auto"
+            || input.builder_agent_id.as_deref() == Some("auto")
+            || input.reviewer_agent_id.as_deref() == Some("auto");
+        let assignment_mode = if is_auto_match {
+            "capability_auto".to_string()
+        } else {
+            "manual".to_string()
+        };
+
+        let mut required_capabilities: Vec<String> = input
+            .required_capabilities
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| c.trim().to_lowercase())
+            .filter(|c| !c.is_empty())
+            .collect();
+
+        let agent_svc = AgentService::new(self.pool.clone());
+        let (builder_agent_id, reviewer_agent_id, matched_score_summary) = if is_auto_match {
+            let match_res = agent_svc
+                .match_specialists(&CapabilityMatchRequest {
+                    task_mode: task_mode.clone(),
+                    required_capabilities: required_capabilities.clone(),
+                    privacy_level: input.privacy_level.clone(),
+                    text_hint: format!("{} {}", title, description),
+                })
+                .await?;
+            if required_capabilities.is_empty() {
+                required_capabilities = match_res.inferred_capabilities;
             }
-            None => {
-                return Err(format!(
-                    "Assigned reviewer_agent_id '{reviewer_agent_id}' is not registered"
-                ));
+            (
+                match_res.primary_agent_id,
+                match_res.verifier_agent_id,
+                Some(match_res.summary),
+            )
+        } else {
+            (
+                input
+                    .builder_agent_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("builder")
+                    .to_string(),
+                input
+                    .reviewer_agent_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("reviewer")
+                    .to_string(),
+                None,
+            )
+        };
+
+        let Some(primary_agent) = agent_svc
+            .get_agent(&builder_agent_id)
+            .await
+            .map_err(|e| e.to_string())?
+        else {
+            return Err(format!(
+                "Assigned builder_agent_id '{builder_agent_id}' is not registered"
+            ));
+        };
+        if !primary_agent.enabled {
+            return Err(format!(
+                "Assigned specialist '{builder_agent_id}' is currently disabled"
+            ));
+        }
+
+        match task_mode.as_str() {
+            "workspace_mutation" => {
+                if primary_agent.execution_mode != "worktree_mutation" {
+                    return Err(format!(
+                        "Assigned builder_agent_id '{}' has execution_mode '{}' (role '{}'); workspace_mutation tasks require a worktree_mutation producer specialist",
+                        builder_agent_id, primary_agent.execution_mode, primary_agent.role
+                    ));
+                }
             }
+            "deliverable_artifact" => {
+                if primary_agent.execution_mode != "deliverable_artifact" {
+                    return Err(format!(
+                        "Assigned specialist '{}' has execution_mode '{}'; deliverable_artifact tasks require a deliverable specialist (research, data, advisory). Activate one in 02 Agents.",
+                        builder_agent_id, primary_agent.execution_mode
+                    ));
+                }
+            }
+            "readonly_audit" => {}
+            _ => {}
+        }
+
+        let Some(verifier_agent) = agent_svc
+            .get_agent(&reviewer_agent_id)
+            .await
+            .map_err(|e| e.to_string())?
+        else {
+            return Err(format!(
+                "Assigned reviewer_agent_id '{reviewer_agent_id}' is not registered"
+            ));
+        };
+        if !verifier_agent.enabled {
+            return Err(format!(
+                "Assigned verifier '{reviewer_agent_id}' is currently disabled"
+            ));
+        }
+        if verifier_agent.engine_class != "independent_auditor" {
+            return Err(format!(
+                "Assigned reviewer_agent_id '{}' uses engine '{}'; independent verification requires an independent_auditor specialist",
+                reviewer_agent_id, verifier_agent.engine_class
+            ));
+        }
+        if builder_agent_id == reviewer_agent_id {
+            return Err(
+                "Primary specialist and independent verifier cannot be the same agent".to_string(),
+            );
         }
 
         // Idempotency check
@@ -259,21 +357,25 @@ impl TaskService {
         let correlation_id = format!("cor_{}", Uuid::new_v4());
         let now = Utc::now().to_rfc3339();
         let criteria_json = serde_json::to_string(&criteria).map_err(|e| e.to_string())?;
+        let req_caps_json =
+            serde_json::to_string(&required_capabilities).map_err(|e| e.to_string())?;
 
         let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
         sqlx::query(
             "INSERT INTO tasks (
                 id, idempotency_key, title, description, acceptance_criteria_json,
-                status, builder_agent_id, reviewer_agent_id, privacy_level, complexity_hint,
+                status, task_mode, assignment_mode, required_capabilities_json, matched_score_summary,
+                builder_agent_id, reviewer_agent_id, privacy_level, complexity_hint,
                 preferred_provider, preferred_model, target_workspace_path, current_revision,
                 max_revisions, max_turns_per_attempt, timeout_seconds, budget_usd,
                 spent_est_usd, correlation_id, created_at, updated_at
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5,
                 'queued', ?6, ?7, ?8, ?9,
-                ?10, ?11, ?12, 0,
-                ?13, ?14, ?15, ?16,
-                0.0, ?17, ?18, ?18
+                ?10, ?11, ?12, ?13,
+                ?14, ?15, ?16, 0,
+                ?17, ?18, ?19, ?20,
+                0.0, ?21, ?22, ?22
              )",
         )
         .bind(&id)
@@ -281,6 +383,10 @@ impl TaskService {
         .bind(&title)
         .bind(&description)
         .bind(&criteria_json)
+        .bind(&task_mode)
+        .bind(&assignment_mode)
+        .bind(&req_caps_json)
+        .bind(&matched_score_summary)
         .bind(&builder_agent_id)
         .bind(&reviewer_agent_id)
         .bind(&input.privacy_level)
@@ -309,14 +415,19 @@ impl TaskService {
                 correlation_id: correlation_id.clone(),
                 task_id: Some(id.clone()),
                 attempt_id: None,
-                agent_id: None,
+                agent_id: Some(builder_agent_id.clone()),
                 severity: "info".to_string(),
                 summary: format!(
-                    "Task created: '{}' (privacy={}, max_revisions={})",
-                    title, input.privacy_level, max_revisions
+                    "Task created: '{}' (mode={}, @{} -> @{}, privacy={})",
+                    title, task_mode, builder_agent_id, reviewer_agent_id, input.privacy_level
                 ),
                 payload: serde_json::json!({
                     "title": title,
+                    "task_mode": task_mode,
+                    "assignment_mode": assignment_mode,
+                    "matched_score_summary": matched_score_summary,
+                    "builder_agent_id": builder_agent_id,
+                    "reviewer_agent_id": reviewer_agent_id,
                     "privacy_level": input.privacy_level,
                     "complexity_hint": input.complexity_hint,
                     "preferred_provider": input.preferred_provider,
@@ -1354,6 +1465,9 @@ impl TaskService {
 
     pub fn map_task_row(r: &sqlx::sqlite::SqliteRow) -> TaskSummary {
         let crit_str: String = r.get("acceptance_criteria_json");
+        let req_caps_str: String = r
+            .try_get("required_capabilities_json")
+            .unwrap_or_else(|_| "[]".to_string());
         TaskSummary {
             id: r.get("id"),
             idempotency_key: r.get("idempotency_key"),
@@ -1361,6 +1475,14 @@ impl TaskService {
             description: r.get("description"),
             acceptance_criteria: serde_json::from_str(&crit_str).unwrap_or_default(),
             status: r.get("status"),
+            task_mode: r
+                .try_get("task_mode")
+                .unwrap_or_else(|_| "workspace_mutation".to_string()),
+            assignment_mode: r
+                .try_get("assignment_mode")
+                .unwrap_or_else(|_| "manual".to_string()),
+            required_capabilities: serde_json::from_str(&req_caps_str).unwrap_or_default(),
+            matched_score_summary: r.try_get("matched_score_summary").ok().flatten(),
             assigned_agent_id: r.get("assigned_agent_id"),
             builder_agent_id: r
                 .try_get("builder_agent_id")

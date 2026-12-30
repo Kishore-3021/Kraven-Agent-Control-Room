@@ -7,6 +7,11 @@ from typing import Any
 
 from app.agents.builder.agent import BuilderAgent
 from app.agents.reviewer.agent import ReviewerAgent
+from app.agents.specialists.engines import (
+    AdvisoryPlanningEngine,
+    DataAnalyticsEngine,
+    ResearchSynthesisEngine,
+)
 from app.config.settings import RuntimeSettings
 from app.contracts.execution import AttemptExecutionRequest
 from app.contracts.providers import ProviderError
@@ -36,6 +41,9 @@ class ExecutionManager:
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._builder = BuilderAgent(providers=providers, emitter=emitter)
         self._reviewer = ReviewerAgent(providers=providers, emitter=emitter)
+        self._research = ResearchSynthesisEngine(providers=providers, emitter=emitter)
+        self._data_analytics = DataAnalyticsEngine(providers=providers, emitter=emitter)
+        self._advisory = AdvisoryPlanningEngine(providers=providers, emitter=emitter)
 
     @property
     def active_count(self) -> int:
@@ -113,24 +121,16 @@ class ExecutionManager:
             workspace_root=req.workspace_root,
             allowed_tools=set(req.allowed_tools),
             tool_timeout_seconds=self._settings.default_tool_timeout_seconds,
+            privacy_level=req.privacy_level,
+            allowed_write_globs=list(req.file_scope_globs),
             request_approval=_approval_bridge,
         )
 
         completion_payload: dict[str, Any]
+        engine_class = req.resolved_engine_class()
         try:
             async with asyncio.timeout(req.timeout_seconds):
-                if req.role == "BUILDER":
-                    b_report, turns_used = await self._builder.run(req, tools)
-                    completion_payload = {
-                        "status": "succeeded",
-                        "turn_count": turns_used,
-                        "decision_summary": b_report.summary[:360],
-                        "builder_report": b_report.model_dump(),
-                        "reviewer_report": None,
-                        "error_code": None,
-                        "error_message": None,
-                    }
-                else:
+                if engine_class == "independent_auditor":
                     r_report, turns_used = await self._reviewer.run(req, tools)
                     completion_payload = {
                         "status": "succeeded",
@@ -138,6 +138,50 @@ class ExecutionManager:
                         "decision_summary": r_report.summary[:360],
                         "builder_report": None,
                         "reviewer_report": r_report.model_dump(),
+                        "error_code": None,
+                        "error_message": None,
+                    }
+                elif engine_class == "research_synthesis":
+                    d_report, turns_used = await self._research.run(req, tools)
+                    completion_payload = {
+                        "status": "succeeded",
+                        "turn_count": turns_used,
+                        "decision_summary": d_report.summary[:360],
+                        "builder_report": d_report.model_dump(),
+                        "reviewer_report": None,
+                        "error_code": None,
+                        "error_message": None,
+                    }
+                elif engine_class == "data_analytics":
+                    d_report, turns_used = await self._data_analytics.run(req, tools)
+                    completion_payload = {
+                        "status": "succeeded",
+                        "turn_count": turns_used,
+                        "decision_summary": d_report.summary[:360],
+                        "builder_report": d_report.model_dump(),
+                        "reviewer_report": None,
+                        "error_code": None,
+                        "error_message": None,
+                    }
+                elif engine_class == "advisory_planning":
+                    d_report, turns_used = await self._advisory.run(req, tools)
+                    completion_payload = {
+                        "status": "succeeded",
+                        "turn_count": turns_used,
+                        "decision_summary": d_report.summary[:360],
+                        "builder_report": d_report.model_dump(),
+                        "reviewer_report": None,
+                        "error_code": None,
+                        "error_message": None,
+                    }
+                else:
+                    b_report, turns_used = await self._builder.run(req, tools)
+                    completion_payload = {
+                        "status": "succeeded",
+                        "turn_count": turns_used,
+                        "decision_summary": b_report.summary[:360],
+                        "builder_report": b_report.model_dump(),
+                        "reviewer_report": None,
                         "error_code": None,
                         "error_message": None,
                     }

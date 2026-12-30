@@ -329,11 +329,25 @@ impl Orchestrator {
             task.builder_agent_id.clone()
         };
         let agent_id = agent_id_str.as_str();
-        let role_string: String = sqlx::query_scalar("SELECT role FROM agents WHERE id = ?1")
-            .bind(agent_id)
-            .fetch_optional(&self.pool)
+        let agent_svc = AgentService::new(self.pool.clone());
+        let agent_meta = agent_svc
+            .get_agent(agent_id)
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        if let Some(ref meta) = agent_meta {
+            if !meta.enabled {
+                self.fail_task(
+                    &task,
+                    "AGENT_DISABLED",
+                    &format!("Assigned specialist '{}' is currently disabled", agent_id),
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+        let role_string = agent_meta
+            .as_ref()
+            .map(|a| a.role.clone())
             .unwrap_or_else(|| {
                 if phase == "review" {
                     "REVIEWER".to_string()
@@ -342,6 +356,38 @@ impl Orchestrator {
                 }
             });
         let role = role_string.as_str();
+        let engine_class = agent_meta
+            .as_ref()
+            .map(|a| a.engine_class.clone())
+            .unwrap_or_else(|| {
+                if phase == "review" {
+                    "independent_auditor".to_string()
+                } else {
+                    "workspace_producer".to_string()
+                }
+            });
+        let execution_mode = agent_meta
+            .as_ref()
+            .map(|a| a.execution_mode.clone())
+            .unwrap_or_else(|| {
+                if phase == "review" {
+                    "readonly_audit".to_string()
+                } else {
+                    "worktree_mutation".to_string()
+                }
+            });
+        let domain = agent_meta
+            .as_ref()
+            .map(|a| a.domain.clone())
+            .unwrap_or_else(|| "software_engineering".to_string());
+        let file_scope_globs = agent_meta
+            .as_ref()
+            .map(|a| a.file_scope_globs.clone())
+            .unwrap_or_default();
+        let system_directive = agent_meta
+            .as_ref()
+            .map(|a| a.system_directive.clone())
+            .unwrap_or_default();
 
         // Ensure runtime & providers health snapshot is fresh before routing
         let health = self.monitoring.probe_dependencies().await;
@@ -426,25 +472,40 @@ impl Orchestrator {
             return Ok(());
         }
 
-        // Prepare isolated Git worktree
-        let (worktree_path, branch_name, base_sha, _) =
+        // Prepare isolated Git worktree ONLY for workspace_mutation tasks;
+        // non-mutating deliverable/audit tasks inspect target_workspace_path strictly read-only.
+        let (worktree_path, branch_name, base_sha) = if task.task_mode == "workspace_mutation" {
             match self.tasks.prepare_isolated_workspace(&task).await {
-                Ok(res) => res,
+                Ok((wt, br, sha, _)) => (wt, br, sha),
                 Err(e) => {
                     self.fail_task(&task, "WORKSPACE_PREPARATION_FAILED", &e)
                         .await?;
                     return Ok(());
                 }
-            };
+            }
+        } else {
+            let now_start = Utc::now().to_rfc3339();
+            let _ = sqlx::query(
+                "UPDATE tasks SET started_at = COALESCE(started_at, ?2), updated_at = ?2 WHERE id = ?1",
+            )
+            .bind(&task.id)
+            .bind(&now_start)
+            .execute(&self.pool)
+            .await;
+            (
+                task.target_workspace_path.clone(),
+                format!("readonly/{}", task.task_mode),
+                String::new(),
+            )
+        };
 
-        let allowed_tools: Vec<String> =
-            sqlx::query_scalar::<_, String>("SELECT allowed_tools_json FROM agents WHERE id = ?1")
-                .bind(agent_id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| e.to_string())?
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default();
+        let mut allowed_tools: Vec<String> = agent_meta
+            .as_ref()
+            .map(|a| a.allowed_tools.clone())
+            .unwrap_or_default();
+        if task.task_mode != "workspace_mutation" || execution_mode != "worktree_mutation" {
+            allowed_tools.retain(|t| !crate::agents::MUTATION_TOOLS.contains(&t.as_str()));
+        }
 
         let prior_attempts_count: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM task_attempts WHERE task_id = ?1")
@@ -482,10 +543,9 @@ impl Orchestrator {
             Vec::new()
         };
 
-        // For REVIEWER, inject authoritative git diff + Builder report + recorded tool executions
+        // For REVIEWER / Independent Auditor, inject authoritative git diff (for worktree tasks)
+        // or the synthesized Deliverable Artifact (for deliverable/audit tasks) + producer report
         let (authoritative_diff, builder_report_for_review) = if phase == "review" {
-            let diff = TaskService::compute_authoritative_git_diff(&worktree_path, &base_sha)
-                .unwrap_or_default();
             let b_rep: Option<Value> = sqlx::query_scalar::<_, Option<String>>(
                 "SELECT report_json FROM task_attempts
                  WHERE task_id = ?1 AND phase = 'build' AND revision_number = ?2
@@ -498,7 +558,24 @@ impl Orchestrator {
             .map_err(|e| e.to_string())?
             .flatten()
             .and_then(|s| serde_json::from_str(&s).ok());
-            (Some(diff), b_rep)
+
+            let diff_or_deliverable =
+                if task.task_mode == "workspace_mutation" && !base_sha.is_empty() {
+                    TaskService::compute_authoritative_git_diff(&worktree_path, &base_sha)
+                        .unwrap_or_default()
+                } else {
+                    b_rep
+                        .as_ref()
+                        .and_then(|v| v.get("deliverable_markdown").and_then(|d| d.as_str()))
+                        .map(|md| {
+                            format!("[DELIVERABLE ARTIFACT UNDER REVIEW — NO GIT MUTATION]\n{md}")
+                        })
+                        .unwrap_or_else(|| {
+                            "[READ-ONLY / DELIVERABLE TASK — EVALUATE STRUCTURED REPORT & EVIDENCE]"
+                                .to_string()
+                        })
+                };
+            (Some(diff_or_deliverable), b_rep)
         } else {
             (None, None)
         };
@@ -656,6 +733,13 @@ impl Orchestrator {
             "correlation_id": task.correlation_id,
             "agent_id": agent_id,
             "role": role,
+            "domain": domain,
+            "engine_class": engine_class,
+            "execution_mode": execution_mode,
+            "task_mode": task.task_mode,
+            "complexity_hint": task.complexity_hint,
+            "file_scope_globs": file_scope_globs,
+            "system_directive": system_directive,
             "phase": phase,
             "revision_number": task.current_revision,
             "privacy_level": task.privacy_level,
@@ -1097,7 +1181,7 @@ impl Orchestrator {
             }
         }
 
-        // Store Builder report artifact
+        // Store primary specialist / Builder report artifact
         let rep_bytes = serde_json::to_vec_pretty(&verified_report).unwrap_or_default();
         let _ = self
             .tasks
@@ -1115,6 +1199,39 @@ impl Orchestrator {
             )
             .await;
 
+        // If specialist emitted a structured Markdown deliverable, persist it as a SHA-256 artifact
+        if let Some(deliverable_md) = verified_report
+            .get("deliverable_markdown")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            let art_name = verified_report
+                .get("deliverable_name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| format!("rev{revision_number}-{s}"))
+                .unwrap_or_else(|| format!("deliverable-rev{revision_number}.md"));
+            let _ = self
+                .tasks
+                .store_artifact(
+                    &task.id,
+                    &task.correlation_id,
+                    Some(attempt_id),
+                    Some(&task.builder_agent_id),
+                    "file_snapshot",
+                    &art_name,
+                    None,
+                    "text/markdown",
+                    deliverable_md.as_bytes(),
+                    serde_json::json!({
+                        "revision": revision_number,
+                        "is_deliverable": true,
+                        "task_mode": task.task_mode,
+                    }),
+                )
+                .await;
+        }
+
         // Compute & store authoritative Git diff + changed file snapshots from isolated worktree
         if let (Some(ref wt), Some(ref base_sha)) =
             (&task.isolated_worktree_path, &task.base_commit_sha)
@@ -1127,7 +1244,7 @@ impl Orchestrator {
                             &task.id,
                             &task.correlation_id,
                             Some(attempt_id),
-                            Some("builder"),
+                            Some(&task.builder_agent_id),
                             "git_diff",
                             &format!("changes-rev{revision_number}.diff"),
                             None,
@@ -1174,7 +1291,7 @@ impl Orchestrator {
                                                 &task.id,
                                                 &task.correlation_id,
                                                 Some(attempt_id),
-                                                Some("builder"),
+                                                Some(&task.builder_agent_id),
                                                 "file_snapshot",
                                                 &snap_name,
                                                 Some(rel),
@@ -1227,7 +1344,7 @@ impl Orchestrator {
                     &task.id,
                     &task.correlation_id,
                     Some(attempt_id),
-                    Some("builder"),
+                    Some(&task.builder_agent_id),
                     "test_report",
                     &format!("test-results-rev{revision_number}.log"),
                     None,
@@ -1505,7 +1622,7 @@ impl Orchestrator {
                     .request_approval(CreateApprovalInput {
                         task_id: task.id.clone(),
                         attempt_id: None,
-                        requesting_agent_id: "builder".to_string(),
+                        requesting_agent_id: task.builder_agent_id.clone(),
                         correlation_id: task.correlation_id.clone(),
                         action_type: "merge_worktree".to_string(),
                         risk_level: "medium".to_string(),
@@ -1646,7 +1763,7 @@ impl Orchestrator {
                     correlation_id: task.correlation_id.clone(),
                     task_id: Some(task.id.clone()),
                     attempt_id: Some(attempt_id.to_string()),
-                    agent_id: Some("builder".to_string()),
+                    agent_id: Some(task.builder_agent_id.clone()),
                     severity: "warn".to_string(),
                     summary: format!(
                         "Scheduled revision {}/{} for task '{}'",

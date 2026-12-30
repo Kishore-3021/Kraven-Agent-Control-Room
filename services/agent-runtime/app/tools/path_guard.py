@@ -1,9 +1,10 @@
-"""Strict NTFS path canonicalization and protected-path containment guard."""
+"""Strict NTFS path canonicalization, protected-path, and specialist glob containment guard."""
 
 from __future__ import annotations
 
+import fnmatch
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 _WINDOWS_RESERVED_DEVICES = {
     "CON",
@@ -33,18 +34,52 @@ class PathViolationError(PermissionError):
         self.code = "SANDBOX_PATH_VIOLATION"
 
 
+def matches_any_scope_glob(rel_posix: str, globs: list[str]) -> bool:
+    """Evaluates whether a relative POSIX path matches at least one allowed scope glob."""
+    if not globs:
+        return True
+    p = PurePosixPath(rel_posix)
+    for raw_glob in globs:
+        pattern = raw_glob.strip().replace("\\", "/")
+        if not pattern:
+            continue
+        if fnmatch.fnmatchcase(rel_posix, pattern) or p.match(pattern):
+            return True
+        if pattern.startswith("**/"):
+            trimmed = pattern[3:]
+            if fnmatch.fnmatchcase(rel_posix, trimmed) or p.match(trimmed):
+                return True
+        if pattern.endswith("/**"):
+            prefix = pattern[:-3].rstrip("/")
+            if rel_posix == prefix or rel_posix.startswith(prefix + "/"):
+                return True
+    return False
+
+
 class WorkspacePathGuard:
     """Confines all file operations to a single canonical isolated workspace directory."""
 
-    def __init__(self, workspace_root: str | Path) -> None:
+    def __init__(
+        self,
+        workspace_root: str | Path,
+        *,
+        allowed_write_globs: list[str] | None = None,
+    ) -> None:
         real_root = Path(os.path.realpath(str(workspace_root)))
         if not real_root.exists() or not real_root.is_dir():
             raise PathViolationError(f"Workspace root does not exist: {workspace_root}")
         self._root = real_root
+        self._allowed_write_globs = [
+            g.strip() for g in (allowed_write_globs or []) if g.strip()
+        ]
 
     @property
     def root(self) -> Path:
         return self._root
+
+    @property
+    def allowed_write_globs(self) -> list[str]:
+        return list(self._allowed_write_globs)
 
     def resolve_read_path(self, raw_rel_path: str) -> Path:
         target = self._resolve_contained(raw_rel_path)
@@ -65,6 +100,13 @@ class WorkspacePathGuard:
             raise PathViolationError(
                 f"Writing executable/script extension '{target.suffix}' is blocked by policy."
             )
+        rel_posix = rel.as_posix()
+        if self._allowed_write_globs and not matches_any_scope_glob(
+            rel_posix, self._allowed_write_globs
+        ):
+            raise PathViolationError(
+                f"Path '{rel_posix}' is outside specialist write scope {self._allowed_write_globs}."
+            )
         return target
 
     def to_relative_posix(self, path: Path) -> str:
@@ -79,7 +121,6 @@ class WorkspacePathGuard:
         if cleaned.startswith("\\\\") or cleaned.startswith("//"):
             raise PathViolationError("UNC network paths are prohibited")
 
-        # Block NTFS Alternate Data Streams (e.g. file.txt:stream) and drive switches
         colon_idx = cleaned.find(":")
         if colon_idx != -1:
             raise PathViolationError(
@@ -96,7 +137,6 @@ class WorkspacePathGuard:
                 raise PathViolationError(f"Windows reserved device name '{part}' is prohibited")
 
         joined = self._root / candidate_rel
-        # Resolve symlinks and NTFS directory junctions on both target and existing ancestors
         real_target = Path(os.path.realpath(str(joined)))
         if not real_target.is_relative_to(self._root):
             raise PathViolationError(f"Path '{raw_path}' escapes isolated workspace root")

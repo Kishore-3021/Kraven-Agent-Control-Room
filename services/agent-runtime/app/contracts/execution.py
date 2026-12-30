@@ -1,4 +1,4 @@
-"""Task execution, Builder report, and Reviewer evaluation Pydantic contracts."""
+"""Task execution, specialist producer/deliverable reports, and auditor Pydantic contracts."""
 
 from __future__ import annotations
 
@@ -41,18 +41,40 @@ class ReviewerFinding(BaseModel):
     verification_method: str = Field(min_length=5)
 
 
+EngineClass = Literal[
+    "workspace_producer",
+    "independent_auditor",
+    "research_synthesis",
+    "data_analytics",
+    "advisory_planning",
+]
+
+ExecutionMode = Literal[
+    "worktree_mutation",
+    "readonly_audit",
+    "deliverable_artifact",
+]
+
+TaskMode = Literal[
+    "workspace_mutation",
+    "readonly_audit",
+    "deliverable_artifact",
+]
+
+
 class AttemptExecutionRequest(BaseModel):
     attempt_id: str
     task_id: str
     correlation_id: str
     agent_id: str
-    role: Literal[
-        "BUILDER",
-        "REVIEWER",
-        "ARCHITECT",
-        "SECURITY_AUDITOR",
-        "QA_ENGINEER",
-    ]
+    role: str = Field(min_length=2, max_length=48)
+    domain: str = "software_engineering"
+    engine_class: EngineClass | None = None
+    execution_mode: ExecutionMode | None = None
+    task_mode: TaskMode = "workspace_mutation"
+    complexity_hint: Literal["lightweight", "standard", "complex"] = "standard"
+    file_scope_globs: list[str] = Field(default_factory=list)
+    system_directive: str = ""
     phase: Literal["build", "review"]
     revision_number: int = Field(ge=0, le=5)
     privacy_level: Literal["public", "internal", "restricted_local"]
@@ -72,6 +94,21 @@ class AttemptExecutionRequest(BaseModel):
     authoritative_git_diff: str | None = None
     builder_report_for_review: dict[str, Any] | None = None
     memory_context: list[MemoryContextItem] = Field(default_factory=list)
+
+    def resolved_engine_class(self) -> EngineClass:
+        if self.engine_class is not None:
+            return self.engine_class
+        if self.phase == "review" or self.role in {
+            "REVIEWER",
+            "SECURITY_AUDITOR",
+            "ARCHITECT",
+            "QA_ENGINEER",
+            "SUPPLY_CHAIN_AUDITOR",
+            "ACCESSIBILITY_AUDITOR",
+            "SRE_ANALYST",
+        }:
+            return "independent_auditor"
+        return "workspace_producer"
 
 
 class FileChangeRecord(BaseModel):
@@ -108,6 +145,9 @@ class BuilderExecutionReport(BaseModel):
     task_id: str
     summary: str = Field(min_length=10)
     architecture_notes: str = ""
+    deliverable_name: str | None = None
+    deliverable_markdown: str | None = None
+    citations_verified: list[str] = Field(default_factory=list)
     files_changed: list[FileChangeRecord] = Field(default_factory=list)
     tests_executed: list[TestExecutionSummary] = Field(default_factory=list)
     criteria_coverage: list[CriterionCoverage] = Field(default_factory=list)

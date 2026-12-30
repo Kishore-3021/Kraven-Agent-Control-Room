@@ -49,6 +49,9 @@ export function AnalyticsView() {
   const [evalProvider, setEvalProvider] = useState<"ollama" | "gemini">(
     "ollama"
   );
+  const [evalSuiteId, setEvalSuiteId] = useState<
+    "core_regression" | "workforce_multi_domain"
+  >("core_regression");
   const [runningEval, setRunningEval] = useState(false);
   const [evalError, setEvalError] = useState<string | null>(null);
 
@@ -69,7 +72,10 @@ export function AnalyticsView() {
     setRunningEval(true);
     setEvalError(null);
     try {
-      await apiClient.runEvaluations({ provider: evalProvider });
+      await apiClient.runEvaluations({
+        provider: evalProvider,
+        suite_id: evalSuiteId,
+      });
       loadAnalytics();
     } catch (err) {
       setEvalError(
@@ -349,8 +355,28 @@ export function AnalyticsView() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="w-40">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-56">
+              <Select
+                aria-label="Evaluation benchmark suite"
+                value={evalSuiteId}
+                onChange={(e) =>
+                  setEvalSuiteId(
+                    e.target.value as
+                      | "core_regression"
+                      | "workforce_multi_domain"
+                  )
+                }
+              >
+                <option value="core_regression">
+                  Core SQLi Regression (1 Case)
+                </option>
+                <option value="workforce_multi_domain">
+                  Multi-Domain Workforce (4 Engines)
+                </option>
+              </Select>
+            </div>
+            <div className="w-36">
               <Select
                 aria-label="Evaluation provider"
                 value={evalProvider}
@@ -416,10 +442,11 @@ export function AnalyticsView() {
                     className="rounded-md bg-[#0B0C0F] border border-[#222530] px-3 py-2 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2"
                   >
                     <span className="text-[#D1D5DB]">
-                      <strong className="text-[#C4B5FD]">{o.case_id}:</strong>{" "}
-                      {o.detail}
+                      <strong className="text-[#C4B5FD]">{o.case_id}</strong>
+                      {o.agent_id ? ` (@${o.agent_id})` : ""}: {o.detail}
                     </span>
                     <span className="text-[#9CA3AF] tabular-nums shrink-0">
+                      {o.grader_used ? `${o.grader_used} · ` : ""}
                       {o.turns_used} turn(s) · {o.duration_ms}ms
                     </span>
                   </div>

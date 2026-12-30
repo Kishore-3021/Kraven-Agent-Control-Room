@@ -425,6 +425,9 @@ async fn bounded_builder_reviewer_revision_and_merge_approval_workflow() {
                 preferred_model: None,
                 builder_agent_id: None,
                 reviewer_agent_id: None,
+                task_mode: None,
+                assignment_mode: None,
+                required_capabilities: None,
                 max_revisions: Some(2),
                 max_turns_per_attempt: Some(8),
                 timeout_seconds: Some(60),
@@ -646,4 +649,174 @@ async fn bounded_builder_reviewer_revision_and_merge_approval_workflow() {
     assert_eq!(completed.status, "completed");
     let merged_target = fs::read_to_string(cfg.repo_root.join("lib.py")).unwrap();
     assert!(merged_target.contains("return a * b"));
+}
+
+#[tokio::test]
+async fn specialist_catalogue_capability_matching_and_deliverable_mode_work() {
+    let dispatched: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let dispatched_clone = dispatched.clone();
+    let mock_runtime = Router::new()
+        .route(
+            "/internal/v1/health",
+            get(|| async {
+                Json(json!({
+                    "status": "healthy",
+                    "active_attempts": 0,
+                    "python_version": "3.13.17",
+                    "win32_job_objects_supported": true
+                }))
+            }),
+        )
+        .route(
+            "/internal/v1/executions",
+            post(
+                |State(store): State<Arc<Mutex<Vec<Value>>>>, Json(req): Json<Value>| async move {
+                    store.lock().unwrap().push(req);
+                    (StatusCode::ACCEPTED, Json(json!({ "accepted": true })))
+                },
+            ),
+        )
+        .with_state(dispatched_clone);
+
+    let runtime_url = spawn_server(mock_runtime).await;
+    let tmp = TempDir::new().unwrap();
+    let cfg = make_test_config(&tmp, runtime_url);
+    let pool = init_database(&cfg).await.unwrap();
+    let state = AppState::new(pool, cfg.clone());
+    let base_url = spawn_server(build_router(state.clone())).await;
+    let client = reqwest::Client::new();
+
+    // 1. Catalogue lists all 22 specialists across 9 domains
+    let cat_resp: Value = client
+        .get(format!("{base_url}/api/v1/agents/catalogue"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cat_resp["domains"].as_array().unwrap().len(), 9);
+    assert_eq!(cat_resp["specialists"].as_array().unwrap().len(), 22);
+
+    // 2. Activate flagship specialists across all 9 domains
+    let act_resp = client
+        .post(format!(
+            "{base_url}/api/v1/agents/catalogue/activate-flagships"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(act_resp.status(), StatusCode::OK);
+
+    // 3. Create a deliverable_artifact task with capability_auto assignment
+    let task_resp = client
+        .post(format!("{base_url}/api/v1/tasks"))
+        .json(&json!({
+            "title": "Profile telemetry dataset statistics",
+            "description": "Compute CSV dataset row counts, nulls, and latency quantiles.",
+            "acceptance_criteria": ["Includes exact row count and median latency"],
+            "target_workspace_path": cfg.repo_root.to_string_lossy(),
+            "privacy_level": "public",
+            "preferred_provider": "gemini",
+            "task_mode": "deliverable_artifact",
+            "assignment_mode": "capability_auto",
+            "max_revisions": 1
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(task_resp.status(), StatusCode::CREATED);
+    let created_task: Value = task_resp.json().await.unwrap();
+    assert_eq!(created_task["builder_agent_id"], "data-analyst");
+    assert_eq!(created_task["task_mode"], "deliverable_artifact");
+    assert!(created_task["matched_score_summary"].is_string());
+    let tid = created_task["id"].as_str().unwrap().to_string();
+
+    // 4. Scheduler dispatches primary specialist WITHOUT creating an isolated git worktree
+    state.orchestrator.tick_scheduler().await.unwrap();
+    let primary_req = dispatched
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("data-analyst dispatched");
+    assert_eq!(primary_req["agent_id"], "data-analyst");
+    assert_eq!(primary_req["engine_class"], "data_analytics");
+    assert_eq!(primary_req["execution_mode"], "deliverable_artifact");
+    let after_dispatch = state.tasks.get_task(&tid).await.unwrap().unwrap();
+    assert!(
+        after_dispatch.isolated_worktree_path.is_none(),
+        "deliverable_artifact mode must not allocate an isolated Git worktree"
+    );
+
+    let att_primary = primary_req["attempt_id"].as_str().unwrap().to_string();
+    state
+        .orchestrator
+        .handle_attempt_completion(
+            &att_primary,
+            AttemptCompletionPayload {
+                status: "succeeded".into(),
+                turn_count: 2,
+                decision_summary: "Profiled dataset and emitted markdown report".into(),
+                builder_report: Some(json!({
+                    "attempt_id": att_primary,
+                    "task_id": tid,
+                    "summary": "Dataset has 120 rows and median latency 48ms.",
+                    "deliverable_name": "dataset-profile.md",
+                    "deliverable_markdown": "# Dataset Profile\n\n- Rows: 120\n- Median Latency: 48ms\n",
+                    "files_changed": [],
+                    "tests_executed": [],
+                    "criteria_coverage": [{"criterion_index": 0, "satisfied": true, "evidence": "profile_dataset output"}],
+                    "self_assessment": "ready_for_review"
+                })),
+                reviewer_report: None,
+                error_code: None,
+                error_message: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // 5. Scheduler dispatches independent auditor with the deliverable markdown injected!
+    state.orchestrator.tick_scheduler().await.unwrap();
+    let audit_req = dispatched
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("verifier dispatched");
+    assert_eq!(audit_req["engine_class"], "independent_auditor");
+    assert!(audit_req["authoritative_git_diff"]
+        .as_str()
+        .unwrap()
+        .contains("Median Latency: 48ms"));
+
+    let att_audit = audit_req["attempt_id"].as_str().unwrap().to_string();
+    state
+        .orchestrator
+        .handle_attempt_completion(
+            &att_audit,
+            AttemptCompletionPayload {
+                status: "succeeded".into(),
+                turn_count: 1,
+                decision_summary: "Verified dataset profile deliverable".into(),
+                builder_report: None,
+                reviewer_report: Some(json!({
+                    "attempt_id": att_audit,
+                    "task_id": tid,
+                    "verdict": "pass",
+                    "summary": "Deliverable verified against acceptance criteria.",
+                    "findings": [],
+                    "criteria_verification": [{"criterion_index": 0, "verified": true, "evidence": "Rows=120, Median=48ms"}]
+                })),
+                error_code: None,
+                error_message: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // 6. Task completes directly (no bogus merge_worktree approval needed!) and deliverable artifact exists
+    let done_task = state.tasks.get_task(&tid).await.unwrap().unwrap();
+    assert_eq!(done_task.status, "completed");
+    let arts = state.tasks.list_task_artifacts(&tid).await.unwrap();
+    assert!(arts.iter().any(|a| a.mime_type == "text/markdown"));
 }

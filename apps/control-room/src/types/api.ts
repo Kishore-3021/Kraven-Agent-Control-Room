@@ -23,6 +23,31 @@ export type TaskStatus =
 
 export type PrivacyLevel = "public" | "internal" | "restricted_local";
 export type ComplexityHint = "lightweight" | "standard" | "complex";
+export type TaskMode =
+  | "workspace_mutation"
+  | "deliverable_artifact"
+  | "readonly_audit";
+export type AssignmentMode = "manual" | "capability_auto";
+export type SpecialistDomain =
+  | "software_engineering"
+  | "cybersecurity"
+  | "design"
+  | "qa"
+  | "research"
+  | "data_ai"
+  | "business"
+  | "infrastructure"
+  | "personal_assistance";
+export type EngineClass =
+  | "workspace_producer"
+  | "independent_auditor"
+  | "research_synthesis"
+  | "data_analytics"
+  | "advisory_planning";
+export type ExecutionMode =
+  | "worktree_mutation"
+  | "readonly_audit"
+  | "deliverable_artifact";
 
 export interface OllamaDiscoveredModel {
   name: string;
@@ -75,9 +100,18 @@ export interface SystemHealth {
 export interface AgentSummary {
   id: string;
   role: string;
+  domain?: SpecialistDomain | string;
+  engine_class?: EngineClass | string;
+  execution_mode?: ExecutionMode | string;
   display_name: string;
   description: string;
   status: "idle" | "executing" | "waiting_approval" | "paused" | "error" | "offline";
+  enabled?: boolean;
+  capabilities?: string[];
+  file_scope_globs?: string[];
+  system_directive?: string;
+  default_privacy_level?: PrivacyLevel | string;
+  verified_pass_rate?: number | null;
   current_task_id: string | null;
   current_attempt_id: string | null;
   current_provider: string | null;
@@ -86,6 +120,33 @@ export interface AgentSummary {
   allowed_tools: string[];
   started_operation_at: string | null;
   updated_at: string;
+}
+
+export interface CatalogueSpecialist {
+  id: string;
+  role: string;
+  domain: SpecialistDomain | string;
+  engine_class: EngineClass | string;
+  execution_mode: ExecutionMode | string;
+  display_name: string;
+  description: string;
+  capabilities: string[];
+  allowed_tools: string[];
+  file_scope_globs: string[];
+  default_privacy_level: PrivacyLevel | string;
+  flagship: boolean;
+  system_directive: string;
+  registered: boolean;
+  enabled: boolean;
+}
+
+export interface CapabilityMatchResult {
+  primary_agent_id: string;
+  primary_score: number;
+  verifier_agent_id: string;
+  verifier_score: number;
+  inferred_capabilities: string[];
+  summary: string;
 }
 
 export interface AgentMessageRecord {
@@ -156,6 +217,10 @@ export interface TaskSummary {
   description: string;
   acceptance_criteria: string[];
   status: TaskStatus;
+  task_mode?: TaskMode;
+  assignment_mode?: AssignmentMode;
+  required_capabilities?: string[];
+  matched_score_summary?: string | null;
   assigned_agent_id: string | null;
   builder_agent_id?: string;
   reviewer_agent_id?: string;
@@ -195,6 +260,9 @@ export interface TaskCreateInput {
   preferred_model?: string | null;
   builder_agent_id?: string;
   reviewer_agent_id?: string;
+  task_mode?: TaskMode;
+  assignment_mode?: AssignmentMode;
+  required_capabilities?: string[];
   max_revisions?: number;
   max_turns_per_attempt?: number;
   timeout_seconds?: number;
@@ -415,16 +483,24 @@ export interface UsageAnalytics {
 
 export interface RegisterAgentInput {
   id: string;
-  role: "BUILDER" | "REVIEWER" | "ARCHITECT" | "SECURITY_AUDITOR" | "QA_ENGINEER";
+  role: string;
   display_name: string;
   description: string;
   allowed_tools: string[];
+  domain?: SpecialistDomain | string;
+  engine_class?: EngineClass | string;
+  execution_mode?: ExecutionMode | string;
+  capabilities?: string[];
+  file_scope_globs?: string[];
+  system_directive?: string;
+  default_privacy_level?: PrivacyLevel;
 }
 
 export interface WorkflowEvaluationReport {
   provider: string;
   builder_model: string;
   reviewer_model: string;
+  suite_id?: string;
   total_cases: number;
   passed_cases: number;
   pass_rate: number;
@@ -435,6 +511,10 @@ export interface WorkflowEvaluationReport {
     turns_used: number;
     duration_ms: number;
     detail: string;
+    agent_id?: string;
+    domain?: string;
+    engine_class?: string;
+    grader_used?: string;
   }>;
   operator_recommendations: string[];
 }

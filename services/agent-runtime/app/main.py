@@ -17,7 +17,7 @@ from app.config.settings import RuntimeSettings, get_settings
 from app.contracts.execution import AttemptExecutionRequest
 from app.evaluations.harness import (
     WorkflowEvaluationHarness,
-    default_regression_benchmarks,
+    resolve_benchmark_suite,
 )
 from app.execution.emitter import ControlPlaneCallbackClient
 from app.execution.manager import DuplicateAttemptError, ExecutionManager
@@ -37,6 +37,8 @@ class EvaluationRunRequest(BaseModel):
     provider: Literal["ollama", "gemini"] = "ollama"
     builder_model: str = "qwen2.5-coder:7b"
     reviewer_model: str = "qwen3.5:4b"
+    suite_id: str | None = None
+    agent_id: str | None = None
 
 
 def verify_internal_token(
@@ -145,11 +147,13 @@ def create_app(
     )
     async def run_evaluations(payload: EvaluationRunRequest) -> dict[str, object]:
         harness = WorkflowEvaluationHarness(providers)
+        resolved_suite_id, cases = resolve_benchmark_suite(payload.suite_id, payload.agent_id)
         report = await harness.run_suite(
-            default_regression_benchmarks(),
+            cases,
             provider=payload.provider,
             builder_model=payload.builder_model,
             reviewer_model=payload.reviewer_model,
+            suite_id=resolved_suite_id,
         )
         return asdict(report)
 

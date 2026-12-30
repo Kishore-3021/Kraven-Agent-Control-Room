@@ -83,6 +83,9 @@ describe("KRAVEN Operations Console", () => {
     ).toBeInTheDocument();
 
     fireEvent.click(within(nav).getByRole("button", { name: /02 Agents/i }));
+    expect(
+      screen.getByRole("tab", { name: /9-Domain Specialist Catalogue/i })
+    ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: /\+ Register Specialist Agent/i })
     );

@@ -30,10 +30,11 @@ def redact_tool_arguments(tool_name: str, args: dict[str, Any]) -> dict[str, Any
     """Redact bulky file bodies in telemetry while keeping paths and lengths auditable."""
     redacted: dict[str, Any] = {}
     for k, v in args.items():
-        if tool_name in {"write_file", "apply_patch"} and k in {
+        if tool_name in {"write_file", "apply_patch", "emit_deliverable_artifact"} and k in {
             "content",
             "target",
             "replacement",
+            "markdown_content",
         }:
             text = str(v)
             redacted[f"{k}_chars"] = len(text)

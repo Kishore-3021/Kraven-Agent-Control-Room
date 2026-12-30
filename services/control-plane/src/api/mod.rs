@@ -98,7 +98,20 @@ pub fn build_router(state: AppState) -> Router {
             "/agents",
             get(public::list_agents).post(public::register_agent),
         )
-        .route("/agents/{agent_id}", get(public::get_agent))
+        .route("/agents/catalogue", get(public::list_specialist_catalogue))
+        .route(
+            "/agents/catalogue/activate-flagships",
+            post(public::activate_flagship_specialists),
+        )
+        .route(
+            "/agents/catalogue/{agent_id}/activate",
+            post(public::activate_catalogue_specialist),
+        )
+        .route("/agents/match", post(public::preview_capability_match))
+        .route(
+            "/agents/{agent_id}",
+            get(public::get_agent).patch(public::update_agent),
+        )
         .route("/tasks", get(public::list_tasks).post(public::create_task))
         .route("/tasks/{task_id}", get(public::get_task))
         .route("/tasks/{task_id}/pause", post(public::pause_task))

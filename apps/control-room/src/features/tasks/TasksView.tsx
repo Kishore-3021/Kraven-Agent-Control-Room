@@ -288,6 +288,10 @@ export function TasksView() {
                       </h2>
                       <StatusBadge status={detail.task.status} />
                       <StatusBadge status={detail.task.privacy_level} />
+                      {detail.task.task_mode &&
+                        detail.task.task_mode !== "workspace_mutation" && (
+                          <StatusBadge status={detail.task.task_mode} />
+                        )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[#6B7280]">
@@ -380,6 +384,12 @@ export function TasksView() {
                 {actionError && (
                   <div className="rounded-md border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#FCA5A5]">
                     {actionError}
+                  </div>
+                )}
+
+                {detail.task.matched_score_summary && (
+                  <div className="rounded-md border border-[#8B5CF6]/35 bg-[#8B5CF6]/10 px-3 py-2 text-[11px] font-mono text-[#DDD6FE]">
+                    Capability Matcher: {detail.task.matched_score_summary}
                   </div>
                 )}
 

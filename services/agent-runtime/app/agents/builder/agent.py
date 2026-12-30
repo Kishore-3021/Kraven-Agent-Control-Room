@@ -70,8 +70,21 @@ class BuilderAgent(BaseBoundedAgent):
                 "Resolve all critical/major findings, re-run tests, and fill `finding_resolutions`."
             )
 
+        directive_block = ""
+        if req.system_directive.strip():
+            directive_block = (
+                f"\nSPECIALIST DIRECTIVE ({req.role} · domain={req.domain}):\n"
+                f"{req.system_directive}\n"
+            )
+        if req.file_scope_globs:
+            directive_block += (
+                f"\nWRITE SCOPE CONTAINMENT: You may ONLY create or modify files matching "
+                f"{req.file_scope_globs}.\n"
+            )
+
         system_msg = (
-            f"{BUILDER_SYSTEM_PROMPT}\n\n"
+            f"{BUILDER_SYSTEM_PROMPT}\n"
+            f"{directive_block}\n"
             f"PERMITTED TOOLS:\n{tools.describe_permitted_tools()}\n\n"
             f"MEMORY CONTEXT:\n{format_memory_context_block(req.memory_context)}"
         )

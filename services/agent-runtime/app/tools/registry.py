@@ -11,6 +11,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.contracts.execution import FileChangeRecord, TestExecutionSummary
+from app.tools.domain_tools import (
+    audit_ui_accessibility,
+    fetch_public_doc,
+    inspect_dependencies,
+    profile_dataset,
+    scan_security_patterns,
+    validate_schema_contract,
+)
 from app.tools.path_guard import PathViolationError, WorkspacePathGuard
 from app.tools.win32_job import run_contained_process
 
@@ -33,16 +41,32 @@ class ToolCallOutcome:
 
 
 @dataclass
+class EmittedDeliverable:
+    name: str
+    title: str
+    markdown_content: str
+    citations: list[str] = field(default_factory=list)
+
+
+@dataclass
 class WorkspaceToolRegistry:
     workspace_root: str
     allowed_tools: set[str]
     tool_timeout_seconds: int = 60
+    privacy_level: str = "internal"
+    allowed_write_globs: list[str] = field(default_factory=list)
     request_approval: ApprovalCallback | None = None
     files_changed: dict[str, FileChangeRecord] = field(default_factory=dict)
     tests_executed: list[TestExecutionSummary] = field(default_factory=list)
+    observed_sources: set[str] = field(default_factory=set)
+    dataset_profiles_run: int = 0
+    emitted_deliverable: EmittedDeliverable | None = None
 
     def __post_init__(self) -> None:
-        self._guard = WorkspacePathGuard(self.workspace_root)
+        self._guard = WorkspacePathGuard(
+            self.workspace_root,
+            allowed_write_globs=self.allowed_write_globs,
+        )
 
     def describe_permitted_tools(self) -> str:
         catalog = {
@@ -64,6 +88,30 @@ class WorkspaceToolRegistry:
             "run_restricted_cmd": (
                 'run_restricted_cmd({"executable": "...", "args": [...], "reason": "..."}) '
                 "[REQUIRES HUMAN APPROVAL]"
+            ),
+            "scan_security_patterns": (
+                'scan_security_patterns({"path": "."}) — Static OWASP injection/secret/sink audit'
+            ),
+            "inspect_dependencies": (
+                'inspect_dependencies({"path": "."}) — Audit Cargo/Python/npm manifests & lockfiles'
+            ),
+            "audit_ui_accessibility": (
+                'audit_ui_accessibility({"path": "."}) — Audit JSX/HTML ARIA/alt & CSS tokens'
+            ),
+            "validate_schema_contract": (
+                'validate_schema_contract({"path": "rel/spec.json"}) — Validate OpenAPI/Schema/TOML'
+            ),
+            "profile_dataset": (
+                'profile_dataset({"path": "data.csv", "sql_query": null}) — '
+                "Compute exact CSV/JSON/SQLite statistics"
+            ),
+            "fetch_public_doc": (
+                'fetch_public_doc({"url": "https://..."}) — Read-only HTTPS docs '
+                "(blocked under restricted_local)"
+            ),
+            "emit_deliverable_artifact": (
+                'emit_deliverable_artifact({"name": "report.md", "title": "...", '
+                '"markdown_content": "# ...", "citations": ["file.py"]})'
             ),
         }
         return "\n".join(
@@ -127,6 +175,53 @@ class WorkspaceToolRegistry:
                     str(args.get("reason", "Agent requested restricted command")),
                     started,
                 )
+            elif tool_name == "scan_security_patterns":
+                out = scan_security_patterns(self._guard, str(args.get("path", ".")))
+            elif tool_name == "inspect_dependencies":
+                out = inspect_dependencies(self._guard, str(args.get("path", ".")))
+            elif tool_name == "audit_ui_accessibility":
+                out = audit_ui_accessibility(self._guard, str(args.get("path", ".")))
+            elif tool_name == "validate_schema_contract":
+                out = validate_schema_contract(self._guard, str(args.get("path", "")))
+            elif tool_name == "profile_dataset":
+                rel_ds = str(args.get("path", ""))
+                sql_q = args.get("sql_query")
+                out = profile_dataset(
+                    self._guard,
+                    rel_ds,
+                    str(sql_q) if isinstance(sql_q, str) and sql_q.strip() else None,
+                )
+                self.dataset_profiles_run += 1
+                self.observed_sources.add(rel_ds.replace("\\", "/"))
+            elif tool_name == "fetch_public_doc":
+                url = str(args.get("url", ""))
+                st, text = await fetch_public_doc(url, self.privacy_level)
+                if st == "succeeded":
+                    self.observed_sources.add(url.strip())
+                return ToolCallOutcome(
+                    tool_name=tool_name,
+                    status=st,
+                    output=text,
+                    duration_ms=int((time.perf_counter() - started) * 1000),
+                    exit_code=0 if st == "succeeded" else 1,
+                )
+            elif tool_name == "emit_deliverable_artifact":
+                name = str(args.get("name") or "deliverable.md").strip()
+                if not name.endswith((".md", ".json")):
+                    name = f"{name}.md"
+                title = str(args.get("title") or "Specialist Deliverable").strip()
+                md = str(args.get("markdown_content") or args.get("content") or "").strip()
+                if len(md) < 20:
+                    raise ValueError("markdown_content must contain at least 20 characters")
+                raw_cites = args.get("citations")
+                cites = [str(c).strip() for c in raw_cites] if isinstance(raw_cites, list) else []
+                self.emitted_deliverable = EmittedDeliverable(
+                    name=name,
+                    title=title,
+                    markdown_content=md,
+                    citations=cites,
+                )
+                out = f"Recorded deliverable '{name}' ({len(md)} chars, {len(cites)} citation(s))"
             else:
                 return ToolCallOutcome(
                     tool_name=tool_name,
@@ -182,6 +277,7 @@ class WorkspaceToolRegistry:
             return f"File exceeds 512 KB read cap ({target.stat().st_size} bytes)"
 
         text = target.read_text(encoding="utf-8", errors="replace")
+        self.observed_sources.add(self._guard.to_relative_posix(target))
         lines = text.splitlines()
         start_idx = max(0, start_line - 1)
         end_idx = min(len(lines), start_idx + max(1, min(400, max_lines)))
@@ -211,6 +307,7 @@ class WorkspaceToolRegistry:
                     start=1,
                 ):
                     if regex.search(line):
+                        self.observed_sources.add(rel)
                         matches.append(f"{rel}:{idx}: {line.strip()[:160]}")
                         if len(matches) >= 60:
                             return "\n".join(matches) + "\n... (truncated at 60 matches)"

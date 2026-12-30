@@ -24,6 +24,11 @@ REVIEWER_MAX_ALLOWED_TOOLS = {
     "git_status",
     "git_diff",
     "run_tests",
+    "scan_security_patterns",
+    "inspect_dependencies",
+    "audit_ui_accessibility",
+    "validate_schema_contract",
+    "profile_dataset",
 }
 
 REVIEWER_SYSTEM_PROMPT = """You are REVIEWER, an independent staff code reviewer, QA engineer,
@@ -111,8 +116,13 @@ class ReviewerAgent(BaseBoundedAgent):
             req.authoritative_git_diff or ""
         ).strip() or "(EMPTY GIT DIFF — NO FILES MODIFIED)"
         builder_summary = json.dumps(req.builder_report_for_review or {}, indent=2)
-        role_directive = _ROLE_SPECIALIZATION_DIRECTIVES.get(
+        base_role_directive = _ROLE_SPECIALIZATION_DIRECTIVES.get(
             req.role, _ROLE_SPECIALIZATION_DIRECTIVES["REVIEWER"]
+        )
+        role_directive = (
+            f"{base_role_directive}\nCUSTOM MANDATE ({req.domain}): {req.system_directive}"
+            if req.system_directive.strip()
+            else base_role_directive
         )
 
         system_msg = (

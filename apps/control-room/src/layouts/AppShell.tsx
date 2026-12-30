@@ -12,7 +12,6 @@ import {
   MenuIcon,
   ModelsIcon,
   OverviewIcon,
-  PlusIcon,
   SettingsIcon,
   StopOctagonIcon,
   TasksIcon,
@@ -307,7 +306,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Button
               variant="primary"
               size="sm"
-              icon={<PlusIcon className="w-3.5 h-3.5" />}
               onClick={() =>
                 dispatch({ type: "SET_CREATE_TASK_OPEN", open: true })
               }

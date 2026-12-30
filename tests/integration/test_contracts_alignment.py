@@ -37,3 +37,23 @@ def test_contract_examples_validate_against_runtime_pydantic_models() -> None:
     required_fields = set(schema_raw["required"])
     assert required_fields.issubset(set(ws_raw.keys()))
     assert ws_raw["event_type"] in schema_raw["properties"]["event_type"]["enum"]
+
+    catalogue_raw = json.loads(
+        (
+            REPO_ROOT / "packages" / "contracts" / "specialists" / "catalogue.json"
+        ).read_text(encoding="utf-8")
+    )
+    specialists = catalogue_raw["specialists"]
+    assert len(specialists) == 22
+    domains = {s["domain"] for s in specialists}
+    assert domains == {
+        "software_engineering",
+        "cybersecurity",
+        "design",
+        "qa",
+        "research",
+        "data_ai",
+        "business",
+        "infrastructure",
+        "personal_assistance",
+    }

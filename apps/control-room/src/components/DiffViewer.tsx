@@ -15,6 +15,8 @@ export function DiffViewer({ title, content, mimeType }: DiffViewerProps) {
     mimeType === "text/x-diff" ||
     title.endsWith(".diff") ||
     content.startsWith("diff --git");
+  const isMarkdown =
+    mimeType === "text/markdown" || title.toLowerCase().endsWith(".md");
 
   const lines = useMemo(() => content.split("\n"), [content]);
 
@@ -90,6 +92,14 @@ export function DiffViewer({ title, content, mimeType }: DiffViewerProps) {
               rowClass = "bg-[#EF4444]/10 text-[#FCA5A5]";
             } else if (line.startsWith("@@")) {
               rowClass = "bg-[#8B5CF6]/14 text-[#C4B5FD]";
+            }
+          } else if (isMarkdown) {
+            if (line.startsWith("# ")) {
+              rowClass = "text-[#F3F4F6] font-semibold bg-[#14161D]/70";
+            } else if (line.startsWith("## ") || line.startsWith("### ")) {
+              rowClass = "text-[#C4B5FD] font-semibold";
+            } else if (line.trimStart().startsWith("- ") || line.trimStart().startsWith("* ")) {
+              rowClass = "text-[#E5E7EB]";
             }
           }
           return (

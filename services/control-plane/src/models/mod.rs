@@ -246,7 +246,13 @@ impl ModelService {
         let gemini_cfg = providers.iter().find(|p| p.provider == "gemini");
         let is_review_role = matches!(
             input.role.as_str(),
-            "REVIEWER" | "SECURITY_AUDITOR" | "ARCHITECT" | "QA_ENGINEER"
+            "REVIEWER"
+                | "SECURITY_AUDITOR"
+                | "SUPPLY_CHAIN_AUDITOR"
+                | "ACCESSIBILITY_AUDITOR"
+                | "SRE_ANALYST"
+                | "ARCHITECT"
+                | "QA_ENGINEER"
         );
         let effective_policy_role = if policy.role_rules.contains_key(&input.role) {
             input.role.as_str()

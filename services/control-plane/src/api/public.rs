@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
 
-use crate::agents::RegisterAgentInput;
+use crate::agents::{CapabilityMatchRequest, RegisterAgentInput, UpdateAgentInput};
 use crate::api::error::ApiError;
 use crate::api::AppState;
 use crate::approvals::ApprovalDecisionInput;
@@ -105,6 +105,115 @@ pub async fn emergency_stop(State(state): State<AppState>) -> Result<Json<Value>
 pub async fn list_agents(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let agents = state.agents.list_agents().await?;
     Ok(Json(json!({ "agents": agents })))
+}
+
+pub async fn list_specialist_catalogue(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    let catalogue = state.agents.list_catalogue().await?;
+    Ok(Json(json!({
+        "domains": crate::agents::VALID_DOMAINS,
+        "engine_classes": crate::agents::VALID_ENGINE_CLASSES,
+        "specialists": catalogue,
+    })))
+}
+
+pub async fn activate_catalogue_specialist(
+    Path(agent_id): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    let activated = state
+        .agents
+        .activate_from_catalogue(&agent_id)
+        .await
+        .map_err(|m| ApiError::bad_request("CATALOGUE_ACTIVATION_ERROR", m))?;
+
+    let _ = state
+        .events
+        .emit(NewEvent {
+            event_id: None,
+            timestamp: None,
+            event_type: "agent.idle".to_string(),
+            category: "agent".to_string(),
+            source: "control_plane.catalogue".to_string(),
+            correlation_id: "cor_catalogue_activation".to_string(),
+            task_id: None,
+            attempt_id: None,
+            agent_id: Some(activated.id.clone()),
+            severity: "info".to_string(),
+            summary: format!(
+                "Activated specialist '{}' (domain={}, engine={})",
+                activated.display_name, activated.domain, activated.engine_class
+            ),
+            payload: json!({
+                "agent_id": activated.id,
+                "domain": activated.domain,
+                "engine_class": activated.engine_class,
+            }),
+        })
+        .await;
+
+    Ok(Json(serde_json::to_value(activated).unwrap()))
+}
+
+pub async fn activate_flagship_specialists(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    let activated = state
+        .agents
+        .activate_flagship_workforce()
+        .await
+        .map_err(|m| ApiError::bad_request("CATALOGUE_ACTIVATION_ERROR", m))?;
+
+    let _ = state
+        .events
+        .emit(NewEvent {
+            event_id: None,
+            timestamp: None,
+            event_type: "agent.idle".to_string(),
+            category: "agent".to_string(),
+            source: "control_plane.catalogue".to_string(),
+            correlation_id: "cor_flagship_workforce".to_string(),
+            task_id: None,
+            attempt_id: None,
+            agent_id: None,
+            severity: "info".to_string(),
+            summary: format!(
+                "Activated 9-domain flagship workforce ({} specialists ready)",
+                activated.len()
+            ),
+            payload: json!({
+                "activated_count": activated.len(),
+            }),
+        })
+        .await;
+
+    Ok(Json(json!({ "activated": activated })))
+}
+
+pub async fn update_agent(
+    Path(agent_id): Path<String>,
+    State(state): State<AppState>,
+    Json(input): Json<UpdateAgentInput>,
+) -> Result<Json<Value>, ApiError> {
+    let updated = state
+        .agents
+        .update_agent(&agent_id, input)
+        .await
+        .map_err(|m| ApiError::bad_request("AGENT_UPDATE_ERROR", m))?;
+    Ok(Json(serde_json::to_value(updated).unwrap()))
+}
+
+pub async fn preview_capability_match(
+    State(state): State<AppState>,
+    Json(req): Json<CapabilityMatchRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let res = state
+        .agents
+        .match_specialists(&req)
+        .await
+        .map_err(|m| ApiError::bad_request("CAPABILITY_MATCH_ERROR", m))?;
+    Ok(Json(serde_json::to_value(res).unwrap()))
 }
 
 pub async fn register_agent(
@@ -540,6 +649,8 @@ pub struct RunEvaluationsInput {
     pub provider: Option<String>,
     pub builder_model: Option<String>,
     pub reviewer_model: Option<String>,
+    pub suite_id: Option<String>,
+    pub agent_id: Option<String>,
 }
 
 pub async fn list_evaluations(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
@@ -605,6 +716,8 @@ pub async fn run_evaluations(
             "provider": provider,
             "builder_model": builder_model,
             "reviewer_model": reviewer_model,
+            "suite_id": input.suite_id,
+            "agent_id": input.agent_id,
         }))
         .send()
         .await
@@ -636,6 +749,105 @@ pub async fn run_evaluations(
         .get("avg_duration_ms")
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
+    let pass_rate = report
+        .get("pass_rate")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+
+    // Persist per-specialist & suite scorecards into evaluation_runs
+    let eval_run_id = format!("evr_{}", uuid::Uuid::new_v4());
+    let now_str = Utc::now().to_rfc3339();
+    let suite_name = report
+        .get("suite_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("core_workforce_suite");
+    let outcomes_str = report
+        .get("outcomes")
+        .and_then(|v| serde_json::to_string(v).ok())
+        .unwrap_or_else(|| "[]".to_string());
+    let recs_str = report
+        .get("operator_recommendations")
+        .and_then(|v| serde_json::to_string(v).ok())
+        .unwrap_or_else(|| "[]".to_string());
+
+    let _ = sqlx::query(
+        "INSERT INTO evaluation_runs (
+            id, suite_id, agent_id, engine_class, domain, provider, model_name,
+            total_cases, passed_cases, pass_rate, avg_duration_ms, avg_tokens,
+            outcomes_json, recommendations_json, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, ?12, ?13, ?14)",
+    )
+    .bind(&eval_run_id)
+    .bind(suite_name)
+    .bind(report.get("agent_id").and_then(|v| v.as_str()))
+    .bind(
+        report
+            .get("engine_class")
+            .and_then(|v| v.as_str())
+            .unwrap_or("multi_engine"),
+    )
+    .bind(
+        report
+            .get("domain")
+            .and_then(|v| v.as_str())
+            .unwrap_or("cross_domain"),
+    )
+    .bind(&provider)
+    .bind(&builder_model)
+    .bind(total)
+    .bind(passed)
+    .bind(pass_rate)
+    .bind(avg_ms)
+    .bind(&outcomes_str)
+    .bind(&recs_str)
+    .bind(&now_str)
+    .execute(&state.pool)
+    .await;
+
+    // If individual outcomes specify an agent_id, record per-agent pass rates too
+    if let Some(outcomes_arr) = report.get("outcomes").and_then(|v| v.as_array()) {
+        for o in outcomes_arr {
+            if let Some(case_agent) = o.get("agent_id").and_then(|v| v.as_str()) {
+                let case_passed = o.get("passed").and_then(|v| v.as_bool()).unwrap_or(false);
+                let case_ms = o.get("duration_ms").and_then(|v| v.as_i64()).unwrap_or(0);
+                let case_domain = o
+                    .get("domain")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("software_engineering");
+                let case_engine = o
+                    .get("engine_class")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("workspace_producer");
+                let sub_id = format!("evr_{}", uuid::Uuid::new_v4());
+                let single_out = serde_json::to_string(&vec![o]).unwrap_or_else(|_| "[]".into());
+                let _ = sqlx::query(
+                    "INSERT INTO evaluation_runs (
+                        id, suite_id, agent_id, engine_class, domain, provider, model_name,
+                        total_cases, passed_cases, pass_rate, avg_duration_ms, avg_tokens,
+                        outcomes_json, recommendations_json, created_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?9, ?10, 0, ?11, '[]', ?12)",
+                )
+                .bind(&sub_id)
+                .bind(
+                    o.get("case_id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(suite_name),
+                )
+                .bind(case_agent)
+                .bind(case_engine)
+                .bind(case_domain)
+                .bind(&provider)
+                .bind(&builder_model)
+                .bind(if case_passed { 1_i64 } else { 0_i64 })
+                .bind(if case_passed { 1.0_f64 } else { 0.0_f64 })
+                .bind(case_ms)
+                .bind(&single_out)
+                .bind(&now_str)
+                .execute(&state.pool)
+                .await;
+            }
+        }
+    }
 
     let _ = state
         .events

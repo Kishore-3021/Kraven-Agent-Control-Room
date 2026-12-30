@@ -3,6 +3,8 @@ import type {
   AgentSummary,
   ApprovalRecord,
   ArtifactRecord,
+  CapabilityMatchResult,
+  CatalogueSpecialist,
   EvaluationRunRecord,
   EventEnvelope,
   MemoryEntry,
@@ -14,6 +16,7 @@ import type {
   SystemHealth,
   TaskCreateInput,
   TaskDetail,
+  TaskMode,
   TaskSummary,
   UsageAnalytics,
   WorkflowEvaluationReport,
@@ -70,6 +73,44 @@ export const apiClient = {
     ),
 
   listAgents: () => request<{ agents: AgentSummary[] }>("/api/v1/agents"),
+  getSpecialistCatalogue: () =>
+    request<{
+      domains: string[];
+      engine_classes: string[];
+      specialists: CatalogueSpecialist[];
+    }>("/api/v1/agents/catalogue"),
+  activateCatalogueSpecialist: (agentId: string) =>
+    request<AgentSummary>(
+      `/api/v1/agents/catalogue/${encodeURIComponent(agentId)}/activate`,
+      { method: "POST" }
+    ),
+  activateFlagshipWorkforce: () =>
+    request<{ activated: AgentSummary[] }>(
+      "/api/v1/agents/catalogue/activate-flagships",
+      { method: "POST" }
+    ),
+  updateAgent: (
+    agentId: string,
+    input: {
+      enabled?: boolean;
+      system_directive?: string;
+      capabilities?: string[];
+    }
+  ) =>
+    request<AgentSummary>(`/api/v1/agents/${encodeURIComponent(agentId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+  previewCapabilityMatch: (input: {
+    task_mode: TaskMode;
+    required_capabilities?: string[];
+    privacy_level?: string;
+    text_hint?: string;
+  }) =>
+    request<CapabilityMatchResult>("/api/v1/agents/match", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   registerAgent: (input: RegisterAgentInput) =>
     request<AgentSummary>("/api/v1/agents", {
       method: "POST",
@@ -219,6 +260,8 @@ export const apiClient = {
     provider: "ollama" | "gemini";
     builder_model?: string;
     reviewer_model?: string;
+    suite_id?: string;
+    agent_id?: string;
   }) =>
     request<WorkflowEvaluationReport>("/api/v1/analytics/evaluations", {
       method: "POST",

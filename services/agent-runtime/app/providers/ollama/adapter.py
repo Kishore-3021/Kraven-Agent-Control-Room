@@ -97,6 +97,9 @@ class OllamaProviderAdapter(LLMProvider):
         chat_messages = [{"role": m.role, "content": m.content} for m in messages]
 
         async with self._vram_semaphore:
+            # Dynamic 8 GB VRAM KV-cache budget: cap 9B+ models at 8192 ctx to prevent PCIe spill
+            is_large = any(tag in model_name.lower() for tag in (":9b", ":14b", ":12b"))
+            num_ctx = 8192 if is_large else 16384
             for attempt_idx in range(2):
                 started = time.perf_counter()
                 payload: dict[str, Any] = {
@@ -107,7 +110,7 @@ class OllamaProviderAdapter(LLMProvider):
                     "keep_alive": self._settings.ollama_keep_alive,
                     "options": {
                         "temperature": 0.1,
-                        "num_ctx": 16384,
+                        "num_ctx": num_ctx,
                     },
                 }
                 # Disable prolonged hidden reasoning mode on Qwen3 models when supported
